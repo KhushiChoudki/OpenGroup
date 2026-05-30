@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IncidentRegistry - Civic Incident Dashboard</title>
+    <!-- CSS Dependencies -->
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Leaflet.js Map CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+</head>
+<body>
+
+    <!-- Premium Dashboard Shell -->
+    <div class="dashboard-shell">
+        
+        <!-- Left Sidebar Navigation -->
+        <aside class="sidebar-nav">
+            <div class="sidebar-logo">
+                <i class="fas fa-shield-halved"></i>
+                <span>IncidentRegistry</span>
+            </div>
+            
+            <nav class="nav-menu">
+                <a href="#" class="nav-item active" data-page="page-overview">
+                    <i class="fas fa-chart-pie"></i> Overview
+                </a>
+                <a href="#" class="nav-item" data-page="page-stamp">
+                    <i class="fas fa-stamp"></i> Stamper Portal
+                </a>
+                <a href="#" class="nav-item" data-page="page-resolve">
+                    <i class="fas fa-check-circle"></i> Resolver Portal
+                </a>
+                <a href="#" class="nav-item" data-page="page-audit">
+                    <i class="fas fa-file-invoice"></i> Auditor Portal
+                </a>
+                <a href="#" class="nav-item" data-page="page-search">
+                    <i class="fas fa-search"></i> Registry Explorer
+                </a>
+            </nav>
+            
+            <!-- Connection Status -->
+            <div class="sidebar-status">
+                <div class="status-box-simple">
+                    <div class="status-title">Mode & Status</div>
+                    <span class="badge badge-mode" id="mode-badge" title="Click to Toggle Mode">
+                        <i class="fas fa-laptop-code"></i> Simulator
+                    </span>
+                    <span class="badge badge-network" id="network-badge">
+                        <i class="fas fa-network-wired"></i> Offline
+                    </span>
+                </div>
+                
+                <button class="btn-connect" id="btn-connect-wallet">
+                    <i class="fab fa-ethereum"></i> Connect Wallet
+                </button>
+                
+                <div class="connected-wallet-box" id="wallet-info" style="display: none;">
+                    <i class="fas fa-wallet"></i>
+                    <div>
+                        <div style="font-size: 0.7rem; color: var(--text-muted);">Connected Account</div>
+                        <span id="wallet-address" style="font-size: 0.8rem; font-family: monospace; font-weight: 600; color: var(--secondary);">0x00...00</span>
+                    </div>
+                </div>
+            </div>
+        </aside>
+        
+        <!-- Right Main Viewport -->
+        <div class="main-viewport">
+            
+            <!-- Top Bar -->
+            <div class="top-bar">
+                <div class="page-title-display">
+                    <h2 id="current-page-title">Overview Dashboard</h2>
+                </div>
+                <div class="top-bar-meta">
+                    <div id="sim-role-group" class="badge-role-selector">
+                        <label for="sim-role-select">Active Role:</label>
+                        <select id="sim-role-select">
+                            <option value="STAMPER_ROLE">STAMPER_ROLE</option>
+                            <option value="RESOLVER_ROLE">RESOLVER_ROLE</option>
+                            <option value="AUDITOR_ROLE">AUDITOR_ROLE</option>
+                            <option value="DEFAULT_ADMIN_ROLE">DEFAULT_ADMIN</option>
+                        </select>
+                    </div>
+                    <button class="badge badge-mode" id="btn-admin-setup" style="display: none; background: rgba(245, 158, 11, 0.12); color: #fbbf24; border-color: rgba(245, 158, 11, 0.25);">
+                        <i class="fas fa-key"></i> Grant Roles (Admin)
+                    </button>
+                    <span class="top-chain-badge"><i class="fab fa-ethereum"></i> Polygon Amoy</span>
+                </div>
+            </div>
+            
+            <!-- Pages Container (Only visible when connected) -->
+            <div class="pages-container">
+                
+                <!-- WALLET CONNECTION REQUIRED FALLBACK -->
+                <div id="wallet-disconnected-fallback" class="card info-card" style="text-align: center; max-width: 600px; margin: 4rem auto; padding: 3rem 2rem;">
+                    <i class="fas fa-lock" style="font-size: 3rem; color: var(--primary); margin-bottom: 1.5rem;"></i>
+                    <h3 style="font-family: var(--font-heading); font-size: 1.5rem; margin-bottom: 1rem;">Wallet Connection Required</h3>
+                    <p style="color: var(--text-secondary); margin-bottom: 2rem;">To access the Civic Incident Registry dashboard and interact with smart contract workflows, you must connect a Web3 wallet (MetaMask) or use the local simulator.</p>
+                    <button class="btn-submit" id="btn-fallback-connect" style="max-width: 250px; margin: 0 auto;">
+                        <i class="fab fa-ethereum"></i> Connect Wallet
+                    </button>
+                </div>
+
+                <!-- 1. OVERVIEW PAGE -->
+                <div class="dashboard-page" id="page-overview">
+                    <section class="overview-grid">
+                        <div class="hero-banner">
+                            <h1>Civic Incident Registry Layer</h1>
+                            <p>An immutable ledger for municipal operations on the Polygon Amoy testnet. Log leaks, assign contractors, enforce SLA rules, and verify remediation photo proofs on IPFS via Pinata.</p>
+                        </div>
+                        
+                        <div class="stats-panel-row">
+                            <div class="stat-card stat-open">
+                                <div class="stat-icon-wrapper"><i class="fas fa-folder-open"></i></div>
+                                <div class="stat-details">
+                                    <div class="stat-num" id="stat-open">0</div>
+                                    <div class="stat-label">Open Incidents</div>
+                                </div>
+                            </div>
+                            <div class="stat-card stat-assigned">
+                                <div class="stat-icon-wrapper"><i class="fas fa-user-clock"></i></div>
+                                <div class="stat-details">
+                                    <div class="stat-num" id="stat-assigned">0</div>
+                                    <div class="stat-label">Assigned Vendor</div>
+                                </div>
+                            </div>
+                            <div class="stat-card stat-resolved">
+                                <div class="stat-icon-wrapper"><i class="fas fa-check-double"></i></div>
+                                <div class="stat-details">
+                                    <div class="stat-num" id="stat-resolved">0</div>
+                                    <div class="stat-label">Resolved On Time</div>
+                                </div>
+                            </div>
+                            <div class="stat-card stat-breached">
+                                <div class="stat-icon-wrapper"><i class="fas fa-exclamation-triangle"></i></div>
+                                <div class="stat-details">
+                                    <div class="stat-num" id="stat-breached">0</div>
+                                    <div class="stat-label">SLA Breached</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Interactive Incident Board -->
+                        <div class="recent-logs-card" style="margin-bottom: 2rem;">
+                            <div class="recent-logs-header" style="display:flex; justify-content:space-between; align-items:center;">
+                                <div>
+                                    <h3><i class="fas fa-list-check"></i> Interactive Incident Board</h3>
+                                    <span class="sub-label">Click on any incident below to inspect on-chain details and map location</span>
+                                </div>
+                                <div class="filter-buttons" style="display:flex; gap:0.5rem;">
+                                    <button class="badge badge-mode active" id="btn-filter-all">All</button>
+                                    <button class="badge badge-mode" id="btn-filter-open">Open</button>
+                                    <button class="badge badge-mode" id="btn-filter-assigned">Assigned</button>
+                                    <button class="badge badge-mode" id="btn-filter-resolved">Resolved</button>
+                                </div>
+                            </div>
+                            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1.5rem; margin-top:1rem;">
+                                <div class="incident-list-scrollable" id="overview-incident-list" style="max-height: 380px; overflow-y:auto; display:flex; flex-direction:column; gap:0.75rem;">
+                                    <!-- Populated dynamically -->
+                                </div>
+                                <div class="incident-detail-panel" id="overview-incident-detail" style="border: 1px solid var(--border-color); border-radius:12px; padding:1.25rem; background:rgba(255,255,255,0.01);">
+                                    <p style="text-align:center; color:var(--text-muted); margin-top:6rem;">Select an incident from the list to view live mapping and SLA details.</p>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="recent-logs-card">
+                            <div class="recent-logs-header">
+                                <h3><i class="fas fa-history"></i> Decoded Registry Logs</h3>
+                                <span class="sub-label">Real-time contract events feed</span>
+                            </div>
+                            <div class="log-table-container">
+                                <table class="log-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Event Type</th>
+                                            <th>Incident ID</th>
+                                            <th>Parameters</th>
+                                            <th>Timestamp</th>
+                                            <th>Tx Hash</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="audit-logs-list">
+                                        <!-- Filled by JS -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+                
+                <!-- 2. STAMPER PAGE -->
+                <div class="dashboard-page" id="page-stamp">
+                    <div class="page-split-layout">
+                        <!-- Stamp Form Panel -->
+                        <div class="form-container-card">
+                            <h3 class="panel-card-title"><i class="fas fa-file-signature"></i> Stamp Incident</h3>
+                            <form id="stamp-form">
+                                <div class="form-row">
+                                    <div class="form-group flex-1">
+                                        <label for="stamp-id">Incident UUID (Enter manually)</label>
+                                        <div class="input-wrapper input-with-btn">
+                                            <i class="fas fa-fingerprint"></i>
+                                            <input type="text" id="stamp-id" placeholder="e.g., INC-8893-AMOY" required>
+                                            <button type="button" class="btn-icon-action" id="btn-regen-uuid" title="Generate Random UUID">
+                                                <i class="fas fa-random"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <div class="form-row">
+                                    <div class="form-group flex-1">
+                                        <label for="stamp-type">Incident Type & SLA</label>
+                                        <div class="input-wrapper">
+                                            <i class="fas fa-tools"></i>
+                                            <select id="stamp-type">
+                                                <option value="0">Waterlogging (4-Hour SLA)</option>
+                                                <option value="1">Sewage Leak (2-Hour SLA)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div class="form-group flex-1">
+                                        <label for="stamp-severity">Severity (AI Classified)</label>
+                                        <div class="input-wrapper">
+                                            <i class="fas fa-fire"></i>
+                                            <select id="stamp-severity">
+                                                <option value="1">1 - Minimal</option>
+                                                <option value="2">2 - Low</option>
+                                                <option value="3">3 - Moderate</option>
+                                                <option value="4">4 - High</option>
+                                                <option value="5">5 - Critical Emergency</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="form-row">
+                                    <div class="form-group flex-1">
+                                        <label for="stamp-reporter">Reporter Address (Auto-filled via Wallet)</label>
+                                        <div class="input-wrapper">
+                                            <i class="fas fa-user-edit"></i>
+                                            <input type="text" id="stamp-reporter" placeholder="Connect wallet to auto-fill" readonly required>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <!-- File Upload to Pinata Zone -->
+                                <div class="form-group">
+                                    <label>Incident Evidence Photo (Direct to Pinata IPFS)</label>
+                                    <div class="upload-dropzone" id="stamp-upload-zone">
+                                        <input type="file" id="stamp-file" accept="image/*" style="display: none;">
+                                        <div class="upload-inner">
+                                            <i class="fas fa-cloud-upload-alt"></i>
+                                            <p class="upload-text">Drag & drop image here or <span>browse files</span></p>
+                                            <span class="upload-subtext">Images up to 10MB</span>
+                                        </div>
+                                        <div class="upload-preview-box" id="stamp-preview-box" style="display: none;">
+                                            <img src="" id="stamp-preview-img" alt="Preview">
+                                            <div class="upload-preview-details">
+                                                <span class="file-name" id="stamp-file-name">filename.jpg</span>
+                                                <span class="file-status" id="stamp-upload-status">Ready to upload</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <input type="hidden" id="stamp-photo" required>
+                                </div>
+                                
+                                <label class="checkbox-group">
+                                    <input type="checkbox" id="stamp-health">
+                                    <span>Declare Health Risk Advisory (Sewage priority)</span>
+                                </label>
+                                
+                                <button type="submit" class="btn-submit">
+                                    <i class="fas fa-gavel"></i> Stamp Incident Record
+                                </button>
+                            </form>
+        <!-- Button to display all transaction hashes -->
+        <button class="btn-submit" id="btn-show-all-txns" style="margin-top: 1rem;">
+            <i class="fas fa-list"></i> Show All Transaction Hashes
+        </button>
+        <!-- Container for transaction hash list -->
+        <div id="txn-list" class="card info-card" style="display:none; margin-top:1rem; max-height:300px; overflow-y:auto;">
+            <h3 class="panel-card-title"><i class="fas fa-hashtag"></i> Transaction Hashes</h3>
+            <ul id="txn-list-ul" style="list-style:none; padding:0; margin:0;">
+                <!-- Populated by JS -->
+            </ul>
+        </div>
+                        </div>
+                        
+                        <!-- Map Location Selection Panel -->
+                        <div class="map-container-card">
+                            <h3 class="panel-card-title"><i class="fas fa-map-marked-alt"></i> Select GPS Location</h3>
+                            <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 0.75rem;">
+                                Click on the map to pin the incident coordinates. GPS values will be filled in automatically.
+                            </p>
+                            <div id="stamp-map" class="map-widget"></div>
+                            
+                            <div class="form-group" style="margin-top: 1rem; margin-bottom: 0;">
+                                <label for="stamp-gps">GPS Coordinates</label>
+                                <div class="input-wrapper">
+                                    <i class="fas fa-compass"></i>
+                                    <input type="text" id="stamp-gps" readonly placeholder="Click map to retrieve GPS..." required>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Vendor Assign Form placed below splitting -->
+                    <div class="card vendor-assignment-card" style="margin-top: 1.5rem;">
+                        <h3 class="panel-card-title"><i class="fas fa-people-carry-box"></i> Assign Remediation Vendor</h3>
+                        <form id="assign-form" class="horizontal-form">
+                            <div class="form-group flex-1">
+                                <label for="assign-id">Incident UUID</label>
+                                <div class="input-wrapper">
+                                    <i class="fas fa-fingerprint"></i>
+                                    <input type="text" id="assign-id" placeholder="Enter UUID (e.g. INC-8893-AMOY)" required>
+                                </div>
+                            </div>
+                            <div class="form-group flex-1">
+                                <label for="assign-vendor">Vendor Wallet Address</label>
+                                <div class="input-wrapper">
+                                    <i class="fas fa-hard-hat"></i>
+                                    <input type="text" id="assign-vendor" placeholder="Enter vendor wallet address (e.g. 0x...)" required>
+                                </div>
+                            </div>
+                            <button type="submit" class="btn-submit" style="margin-top: 24px; width: auto; padding: 0.75rem 2rem;">
+                                <i class="fas fa-check"></i> Assign Vendor
+                            </button>
+                        </form>
+                        <!-- Helper quick-select list -->
+                        <div style="margin-top: 1rem;" id="assign-helper-list"></div>
+                    </div>
+                </div>
+                
+                <!-- 3. RESOLVER PAGE -->
+                <div class="dashboard-page" id="page-resolve">
+                    <div class="card form-container-card-large">
+                        <h3 class="panel-card-title"><i class="fas fa-clipboard-check"></i> Mark Incident Resolved</h3>
+                        <form id="resolve-form" style="max-width: 600px; margin: 0 auto;">
+                            <div class="form-group">
+                                <label for="resolve-id">Incident UUID</label>
+                                <div class="input-wrapper">
+                                    <i class="fas fa-fingerprint"></i>
+                                    <input type="text" id="resolve-id" placeholder="Enter UUID (e.g. INC-8893-AMOY)" required>
+                                </div>
+                            </div>
+                            
+                            <!-- Resolver IPFS Upload -->
+                            <div class="form-group">
+                                <label>Resolution Evidence Photo (Direct to Pinata IPFS)</label>
+                                <div class="upload-dropzone" id="resolve-upload-zone">
+                                    <input type="file" id="resolve-file" accept="image/*" style="display: none;">
+                                    <div class="upload-inner">
+                                        <i class="fas fa-cloud-upload-alt"></i>
+                                        <p class="upload-text">Drag & drop image here or <span>browse files</span></p>
+                                        <span class="upload-subtext">Resolution image up to 10MB</span>
+                                    </div>
+                                    <div class="upload-preview-box" id="resolve-preview-box" style="display: none;">
+                                        <img src="" id="resolve-preview-img" alt="Preview">
+                                        <div class="upload-preview-details">
+                                            <span class="file-name" id="resolve-file-name">filename.jpg</span>
+                                            <span class="file-status" id="resolve-upload-status">Ready to upload</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <input type="hidden" id="resolve-hash" required>
+                            </div>
+                            
+                            <label class="checkbox-group">
+                                <input type="checkbox" id="resolve-health">
+                                <span>Health Advisory Containment Lifted</span>
+                            </label>
+                            
+                            <button type="submit" class="btn-submit">
+                                <i class="fas fa-check-double"></i> Mark Resolved & Verify SLA
+                            </button>
+                        </form>
+                        <!-- Helper quick-select list -->
+                        <div style="margin-top: 1.5rem; text-align:center;" id="resolve-helper-list"></div>
+                    </div>
+                </div>
+                
+                <!-- 4. AUDITOR PAGE -->
+                <div class="dashboard-page" id="page-audit">
+                    <div class="card form-container-card-large">
+                        <h3 class="panel-card-title"><i class="fas fa-file-export"></i> Emit On-chain Audit Log</h3>
+                        <form id="audit-form" style="max-width: 600px; margin: 0 auto;">
+                            <div class="form-group">
+                                <label for="audit-id">Incident UUID</label>
+                                <div class="input-wrapper">
+                                    <i class="fas fa-fingerprint"></i>
+                                    <input type="text" id="audit-id" placeholder="Enter UUID (e.g. INC-8893-AMOY)" required>
+                                </div>
+                            </div>
+                            <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1.5rem; line-height: 1.6;">
+                                Submitting this request retrieves the full incident structure from the smart contract and broadcasts an <code>AuditExported</code> event. This event serves as an immutable check for insurance providers and municipal oversight auditors.
+                            </p>
+                            <button type="submit" class="btn-submit">
+                                <i class="fas fa-bullhorn"></i> Broadcast Audit Event
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                
+                <!-- 5. EXPLORER PAGE -->
+                <div class="dashboard-page" id="page-search">
+                    <div class="card info-card">
+                        <h3 class="panel-card-title"><i class="fas fa-search-location"></i> Registry Query Explorer</h3>
+                        <form id="search-form" style="margin-bottom: 2rem;">
+                            <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
+                                <div class="form-group" style="flex: 1; min-width: 300px; margin-bottom: 0;">
+                                    <div class="input-wrapper">
+                                        <i class="fas fa-search"></i>
+                                        <input type="text" id="search-id" placeholder="Enter Incident UUID (e.g. INC-8893-AMOY)" required>
+                                    </div>
+                                </div>
+                                <button type="submit" class="btn-submit" style="margin-top: 0; width: auto; padding: 0.75rem 2.5rem;">
+                                    Query Registry
+                                </button>
+                            </div>
+                        </form>
+                        
+                        <!-- Details Output -->
+                        <div id="search-detail">
+                            <p style="text-align: center; color: var(--text-muted); margin-top: 3rem;">
+                                Enter a valid Incident UUID to fetch the corresponding details directly from the ledger.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+                
+            </div>
+            
+        </div>
+        
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- JS Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.7.0/ethers.umd.min.js"></script>
+    <!-- Leaflet Map JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="abi.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

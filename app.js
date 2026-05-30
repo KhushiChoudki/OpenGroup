@@ -1,0 +1,1217 @@
+// Config & State
+const SUPABASE_URL = "https://rowqfwwiolrsxsmdtfot.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJvd3Fmd3dpb2xyc3hzbWR0Zm90Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk3ODM1MzYsImV4cCI6MjA5NTM1OTUzNn0.Z2QP2yraEEEAsKbaLnmYwd7Ae_3boOqCBloZySYZ4xQ";
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+let isSimulatorMode = true;
+let userWalletAddress = null;
+let currentRole = "STAMPER_ROLE";
+let web3Provider = null;
+let web3Signer = null;
+let contractInstance = null;
+let leafletMap = null;
+let mapMarker = null;
+
+// Simulated Smart Contract Database (Now Cached from Supabase)
+let simulatedIncidents = {
+    "INC-8893-AMOY": {
+        incidentId: "INC-8893-AMOY",
+        reporter: "0x4069ae11be4d40d20d5697a162c1d441b32c4949",
+        gpsCoords: "12.9716,77.5946",
+        photoHash: "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco",
+        incidentType: 1, // SEWAGE
+        severity: 4,
+        isHealthRisk: true,
+        stampedAt: Math.floor(Date.now() / 1000) - 7200,
+        slaDeadline: Math.floor(Date.now() / 1000) - 7200 + 7200,
+        vendorAddress: "0x7ee41d8a25641000661b1ef5e6ae8a00400466b0",
+        status: 1, // ASSIGNED
+        resolutionHash: "",
+        slaBreached: false,
+        healthAdvisoryLifted: false,
+        resolvedAt: 0
+    },
+    "INC-2904-AMOY": {
+        incidentId: "INC-2904-AMOY",
+        reporter: "0x4069ae11be4d40d20d5697a162c1d441b32c4949",
+        gpsCoords: "12.9716,77.5946",
+        photoHash: "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco",
+        incidentType: 0, // WATERLOGGING
+        severity: 3,
+        isHealthRisk: false,
+        stampedAt: Math.floor(Date.now() / 1000) - 3600,
+        slaDeadline: Math.floor(Date.now() / 1000) - 3600 + 14400,
+        vendorAddress: "0x0000000000000000000000000000000000000000",
+        status: 0, // OPEN
+        resolutionHash: "",
+        slaBreached: false,
+        healthAdvisoryLifted: false,
+        resolvedAt: 0
+    },
+    "INC-1092-AMOY": {
+        incidentId: "INC-1092-AMOY",
+        reporter: "0x4069ae11be4d40d20d5697a162c1d441b32c4949",
+        gpsCoords: "13.0827,80.2707",
+        photoHash: "QmYwAPJzv5CZ1sAQQ1R2vwg673CxL4YyZ73siDB12845ob",
+        incidentType: 0, // WATERLOGGING
+        severity: 2,
+        isHealthRisk: false,
+        stampedAt: Math.floor(Date.now() / 1000) - 18000,
+        slaDeadline: Math.floor(Date.now() / 1000) - 18000 + 14400,
+        vendorAddress: "0x7ee41d8a25641000661b1ef5e6ae8a00400466b0",
+        status: 3, // BREACHED
+        resolutionHash: "QmZ3PtzjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6xyz",
+        slaBreached: true,
+        healthAdvisoryLifted: false,
+        resolvedAt: Math.floor(Date.now() / 1000) - 1000
+    }
+};
+
+let simulatedLogs = [
+    {
+        type: "stamped",
+        incidentId: "INC-8893-AMOY",
+        detail: "Type: Sewage, Severity: 4, GPS: 12.9716,77.5946",
+        timestamp: new Date(Date.now() - 7200 * 1000).toLocaleString(),
+        tx: "0xbaa7a6d6588ffde9387a9810e3f8f4f9fdff2402b15acbd77ce623959e40f8a8"
+    },
+    {
+        type: "assigned",
+        incidentId: "INC-8893-AMOY",
+        detail: "Assigned Vendor: 0x7ee41d...66b0",
+        timestamp: new Date(Date.now() - 3600 * 1000).toLocaleString(),
+        tx: "0xbaa7a6d6588ffde9387a9810e3f8f4f9fdff2402b15acbd77ce623959e40f8a8"
+    },
+    {
+        type: "stamped",
+        incidentId: "INC-1092-AMOY",
+        detail: "Type: Waterlogging, Severity: 2, GPS: 13.0827,80.2707",
+        timestamp: new Date(Date.now() - 18000 * 1000).toLocaleString(),
+        tx: "0xbaa7a6d6588ffde9387a9810e3f8f4f9fdff2402b15acbd77ce623959e40f8a8"
+    },
+    {
+        type: "resolved",
+        incidentId: "INC-1092-AMOY",
+        detail: "Resolved with hash: QmZ3Pt...6xyz (SLA BREACHED)",
+        timestamp: new Date(Date.now() - 1000 * 1000).toLocaleString(),
+        tx: "0xbaa7a6d6588ffde9387a9810e3f8f4f9fdff2402b15acbd77ce623959e40f8a8"
+    }
+];
+
+function loadLocalDB() {
+    // Legacy
+}
+
+async function loadSupabaseDB() {
+    try {
+        const { data: incidents, error: incErr } = await supabaseClient.from('incidents').select('*');
+        if (incErr) throw incErr;
+        
+        simulatedIncidents = {};
+        if (incidents) {
+            incidents.forEach(inc => {
+                simulatedIncidents[inc.incident_id] = {
+                    incidentId: inc.incident_id,
+                    reporter: inc.reporter,
+                    gpsCoords: inc.gps_coords,
+                    photoHash: inc.photo_hash,
+                    incidentType: inc.incident_type,
+                    severity: inc.severity,
+                    isHealthRisk: inc.is_health_risk,
+                    stampedAt: inc.stamped_at,
+                    slaDeadline: inc.sla_deadline,
+                    vendorAddress: inc.vendor_address,
+                    status: inc.status,
+                    resolutionHash: inc.resolution_hash,
+                    slaBreached: inc.sla_breached,
+                    healthAdvisoryLifted: inc.health_advisory_lifted,
+                    resolvedAt: inc.resolved_at
+                };
+            });
+        }
+        
+        const { data: logs, error: logErr } = await supabaseClient.from('logs').select('*').order('timestamp', { ascending: false });
+        if (logErr) throw logErr;
+        
+        if (logs) {
+            simulatedLogs = logs.map(l => ({
+                type: l.type,
+                incidentId: l.incident_id,
+                detail: l.detail,
+                timestamp: l.timestamp,
+                tx: l.tx_hash
+            })).reverse(); // Keep chronological in array for existing logic
+        }
+        
+        updateDashboardStats();
+        renderLogs();
+    } catch (e) {
+        console.error("Supabase load error:", e);
+        showToast("Failed to load data from Supabase", "error");
+    }
+}
+
+function saveLocalDB() {
+    // Kept to not break existing calls before we replace them all, 
+    // but we will do Supabase inserts directly.
+}
+
+// Document Ready Setup
+document.addEventListener("DOMContentLoaded", () => {
+    loadSupabaseDB();
+    initRouting();
+    initModeToggle();
+    initSimulatedRoles();
+    initMap();
+    initUploadDropzones();
+    
+    // Autogenerate UUID initially
+    regenerateIncidentUUID();
+    document.getElementById("btn-regen-uuid").addEventListener("click", regenerateIncidentUUID);
+    
+    updateDashboardStats();
+    renderLogs();
+    initOverviewFilters();
+    updateFallbackUI();
+    
+    // Form handlers
+    document.getElementById("stamp-form").addEventListener("submit", handleStamp);
+    document.getElementById("assign-form").addEventListener("submit", handleAssign);
+    document.getElementById("resolve-form").addEventListener("submit", handleResolve);
+    document.getElementById("audit-form").addEventListener("submit", handleAuditEmit);
+    document.getElementById("search-form").addEventListener("submit", handleSearch);
+    
+    document.getElementById("btn-connect-wallet").addEventListener("click", connectWallet);
+    const btnFallback = document.getElementById("btn-fallback-connect");
+    if (btnFallback) {
+        btnFallback.addEventListener("click", connectWallet);
+    }
+    
+    const btnAdmin = document.getElementById("btn-admin-setup");
+    if (btnAdmin) {
+        btnAdmin.addEventListener("click", handleAdminSetup);
+    }
+});
+
+// Toast System
+function showToast(message, type = "info") {
+    const container = document.getElementById("toast-container");
+    const toast = document.createElement("div");
+    toast.className = `toast ${type}`;
+    
+    let icon = "info-circle";
+    if (type === "success") icon = "check-circle";
+    if (type === "error") icon = "exclamation-triangle";
+    
+    toast.innerHTML = `
+        <i class="fas fa-${icon}"></i>
+        <span>${message}</span>
+    `;
+    
+    container.appendChild(toast);
+    setTimeout(() => {
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 300);
+    }, 4500);
+}
+
+// UUID Generator helper
+function generateUUID() {
+    // Generate UUID matching format INC-XXXX-XXXX
+    const chars = "0123456789ABCDEF";
+    const part1 = Array.from({length: 4}, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+    const part2 = Array.from({length: 4}, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+    return `INC-${part1}-${part2}`;
+}
+
+function regenerateIncidentUUID() {
+    const newId = generateUUID();
+    document.getElementById("stamp-id").value = newId;
+    document.getElementById("assign-id").value = newId;
+    document.getElementById("resolve-id").value = newId;
+    document.getElementById("audit-id").value = newId;
+}
+
+// Leaflet Map Widget Setup
+function initMap() {
+    // Center at Bangalore, India by default
+    const defaultCoords = [12.9716, 77.5946];
+    
+    leafletMap = L.map('stamp-map').setView(defaultCoords, 13);
+    
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(leafletMap);
+    
+    // Add draggable marker
+    mapMarker = L.marker(defaultCoords, { draggable: true }).addTo(leafletMap);
+    
+    // Form coordinate update function
+    const updateCoordInputs = (lat, lng) => {
+        const formatted = `${lat.toFixed(6)},${lng.toFixed(6)}`;
+        document.getElementById("stamp-gps").value = formatted;
+    };
+    
+    // Initialize default input coordinates
+    updateCoordInputs(defaultCoords[0], defaultCoords[1]);
+    
+    // Update inputs on marker drag end
+    mapMarker.on('dragend', function (event) {
+        const marker = event.target;
+        const position = marker.getLatLng();
+        updateCoordInputs(position.lat, position.lng);
+    });
+    
+    // Map click -> move marker & update inputs
+    leafletMap.on('click', function(e) {
+        mapMarker.setLatLng(e.latlng);
+        updateCoordInputs(e.latlng.lat, e.latlng.lng);
+    });
+}
+
+// File Uploaders (Pinata Integration)
+function initUploadDropzones() {
+    setupZone("stamp-upload-zone", "stamp-file", "stamp-preview-box", "stamp-preview-img", "stamp-file-name", "stamp-upload-status", "stamp-photo");
+    setupZone("resolve-upload-zone", "resolve-file", "resolve-preview-box", "resolve-preview-img", "resolve-file-name", "resolve-upload-status", "resolve-hash");
+}
+
+function setupZone(zoneId, fileInputId, previewBoxId, previewImgId, nameId, statusId, hiddenInputId) {
+    const zone = document.getElementById(zoneId);
+    const input = document.getElementById(fileInputId);
+    const previewBox = document.getElementById(previewBoxId);
+    const previewImg = document.getElementById(previewImgId);
+    const fileNameEl = document.getElementById(nameId);
+    const statusEl = document.getElementById(statusId);
+    const hiddenInput = document.getElementById(hiddenInputId);
+    const innerContent = zone.querySelector(".upload-inner");
+    
+    // Click zone to open browse dialog
+    zone.addEventListener("click", () => input.click());
+    
+    input.addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (file) handleFileUpload(file, previewBox, previewImg, innerContent, fileNameEl, statusEl, hiddenInput);
+    });
+    
+    zone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        zone.classList.add("dragover");
+    });
+    
+    zone.addEventListener("dragleave", () => {
+        zone.classList.remove("dragover");
+    });
+    
+    zone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        zone.classList.remove("dragover");
+        const file = e.dataTransfer.files[0];
+        if (file) {
+            input.files = e.dataTransfer.files;
+            handleFileUpload(file, previewBox, previewImg, innerContent, fileNameEl, statusEl, hiddenInput);
+        }
+    });
+}
+
+async function handleFileUpload(file, previewBox, previewImg, innerContent, fileNameEl, statusEl, hiddenInput) {
+    // Show local preview image
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        previewImg.src = e.target.result;
+        innerContent.style.display = "none";
+        previewBox.style.display = "flex";
+    };
+    reader.readAsDataURL(file);
+    
+    fileNameEl.innerText = file.name;
+    statusEl.innerText = "Pinning file to IPFS...";
+    statusEl.style.color = "var(--secondary)";
+    
+    // Pinata API Upload Call
+    const url = "https://api.pinata.cloud/pinning/pinFileToIPFS";
+    const formData = new FormData();
+    formData.append("file", file);
+    
+    try {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: {
+                "pinata_api_key": "8fd9664a1522bb0dd810",
+                "pinata_secret_api_key": "921a945f7cadcb249aadc276f3fa3d5d0edc87ddd09f0a39565135c52550372d"
+            },
+            body: formData
+        });
+        
+        if (!response.ok) {
+            throw new Error(`Upload failed: Status code ${response.status}`);
+        }
+        
+        const data = await response.json();
+        const cid = data.IpfsHash;
+        
+        // Save CID to hidden input
+        hiddenInput.value = cid;
+        statusEl.innerText = `Uploaded to Pinata! CID: ${cid.substring(0, 16)}...`;
+        statusEl.style.color = "var(--color-resolved)";
+        showToast("Image pinned to Pinata IPFS successfully!", "success");
+    } catch (error) {
+        console.error("Pinata error:", error);
+        statusEl.innerText = "Upload to Pinata failed!";
+        statusEl.style.color = "var(--color-breached)";
+        showToast("Pinata upload failed. Try again.", "error");
+    }
+}
+
+// Page Navigation
+function initRouting() {
+    const navItems = document.querySelectorAll(".nav-item");
+    const pages = document.querySelectorAll(".dashboard-page");
+    const headerTitle = document.getElementById("current-page-title");
+    
+    navItems.forEach(item => {
+        item.addEventListener("click", (e) => {
+            e.preventDefault();
+            const targetPage = item.dataset.page;
+            
+            navItems.forEach(i => i.classList.remove("active"));
+            pages.forEach(p => p.classList.remove("active"));
+            
+            item.classList.add("active");
+            document.getElementById(targetPage).classList.add("active");
+            
+            // Set header title based on page
+            headerTitle.innerText = item.innerText.trim();
+            
+            // Re-render map if clicking on Stamper Portal
+            if (targetPage === "page-stamp" && leafletMap) {
+                setTimeout(() => {
+                    leafletMap.invalidateSize();
+                }, 100);
+            }
+        });
+    });
+}
+
+// Switch Mode (Simulator / Live Web3)
+function initModeToggle() {
+    const modeBadge = document.getElementById("mode-badge");
+    const networkBadge = document.getElementById("network-badge");
+    const connectBtn = document.getElementById("btn-connect-wallet");
+    const walletInfo = document.getElementById("wallet-info");
+    const simRoleGroup = document.getElementById("sim-role-group");
+    
+    modeBadge.addEventListener("click", () => {
+        isSimulatorMode = !isSimulatorMode;
+        
+        if (isSimulatorMode) {
+            modeBadge.innerHTML = '<i class="fas fa-laptop-code"></i> Simulator';
+            modeBadge.style.color = "var(--secondary)";
+            networkBadge.classList.remove("connected");
+            networkBadge.innerHTML = '<i class="fas fa-network-wired"></i> Offline';
+            connectBtn.style.display = "flex";
+            walletInfo.style.display = "none";
+            simRoleGroup.style.display = "flex";
+            showToast("Switched to Simulator Mode", "info");
+        } else {
+            modeBadge.innerHTML = '<i class="fas fa-link"></i> Live Web3';
+            modeBadge.style.color = "#a855f7";
+            simRoleGroup.style.display = "none";
+            showToast("Web3 Mode selected. Please connect MetaMask.", "info");
+            connectWallet();
+        }
+        updateDashboardStats();
+        updateFallbackUI();
+    });
+}
+
+// Simulated Role selector
+function initSimulatedRoles() {
+    const selector = document.getElementById("sim-role-select");
+    selector.addEventListener("change", (e) => {
+        currentRole = e.target.value;
+        showToast(`Simulator role set to: ${currentRole}`, "success");
+    });
+}
+
+// Connect MetaMask
+async function connectWallet() {
+    if (typeof window.ethereum === "undefined") {
+        showToast("MetaMask is not installed! Reverting to Simulator Mode.", "error");
+        isSimulatorMode = true;
+        const modeBadge = document.getElementById("mode-badge");
+        modeBadge.innerHTML = '<i class="fas fa-laptop-code"></i> Simulator';
+        modeBadge.style.color = "var(--secondary)";
+        return;
+    }
+    
+    try {
+        const modeBadge = document.getElementById("mode-badge");
+        modeBadge.innerHTML = '<i class="fas fa-link"></i> Live Web3';
+        modeBadge.style.color = "#a855f7";
+        isSimulatorMode = false;
+        
+        const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+        userWalletAddress = accounts[0];
+        
+        // Check/Switch Network to Polygon Amoy (80002)
+        const chainId = await window.ethereum.request({ method: "eth_chainId" });
+        if (parseInt(chainId, 16) !== 80002) {
+            try {
+                await window.ethereum.request({
+                    method: "wallet_switchEthereumChain",
+                    params: [{ chainId: "0x13882" }]
+                });
+            } catch (switchError) {
+                if (switchError.code === 4902) {
+                    await window.ethereum.request({
+                        method: "wallet_addEthereumChain",
+                        params: [{
+                            chainId: "0x13882",
+                            chainName: "Polygon Amoy Testnet",
+                            nativeCurrency: { name: "MATIC", symbol: "MATIC", decimals: 18 },
+                            rpcUrls: ["https://rpc-amoy.polygon.technology"],
+                            blockExplorerUrls: ["https://amoy.polygonscan.com"]
+                        }]
+                    });
+                } else {
+                    throw switchError;
+                }
+            }
+        }
+        
+        // Ethers Setup
+        if (window.ethers) {
+            if (ethers.BrowserProvider) {
+                web3Provider = new ethers.BrowserProvider(window.ethereum);
+                web3Signer = await web3Provider.getSigner();
+                contractInstance = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, web3Signer);
+            } else if (ethers.providers) {
+                web3Provider = new ethers.providers.Web3Provider(window.ethereum);
+                web3Signer = web3Provider.getSigner();
+                contractInstance = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, web3Signer);
+            }
+        }
+        
+        // UI Updates
+        document.getElementById("btn-connect-wallet").style.display = "none";
+        document.getElementById("btn-admin-setup").style.display = "inline-flex";
+        const walletInfo = document.getElementById("wallet-info");
+        walletInfo.style.display = "flex";
+        document.getElementById("wallet-address").innerText = `${userWalletAddress.substring(0,6)}...${userWalletAddress.substring(38)}`;
+        
+        const reporterInput = document.getElementById("stamp-reporter");
+        if (reporterInput) reporterInput.value = userWalletAddress;
+        
+        const networkBadge = document.getElementById("network-badge");
+        networkBadge.classList.add("connected");
+        networkBadge.innerHTML = '<i class="fas fa-network-wired"></i> Amoy (80002)';
+        
+        showToast("Connected to MetaMask on Amoy!", "success");
+        updateDashboardStats();
+        updateFallbackUI();
+        
+        window.ethereum.on('accountsChanged', (accounts) => {
+            if(accounts.length === 0) {
+                handleDisconnect();
+            } else {
+                userWalletAddress = accounts[0];
+                document.getElementById("wallet-address").innerText = `${userWalletAddress.substring(0,6)}...${userWalletAddress.substring(38)}`;
+                const reporterInput = document.getElementById("stamp-reporter");
+                if (reporterInput) reporterInput.value = userWalletAddress;
+                updateDashboardStats();
+                updateFallbackUI();
+            }
+        });
+        
+    } catch (err) {
+        console.error(err);
+        showToast(`MetaMask connection error: ${err.message}`, "error");
+        handleDisconnect();
+    }
+}
+
+function handleDisconnect() {
+    isSimulatorMode = true;
+    userWalletAddress = null;
+    
+    const reporterInput = document.getElementById("stamp-reporter");
+    if (reporterInput) reporterInput.value = "";
+    
+    document.getElementById("btn-connect-wallet").style.display = "flex";
+    document.getElementById("btn-admin-setup").style.display = "none";
+    document.getElementById("wallet-info").style.display = "none";
+    
+    const networkBadge = document.getElementById("network-badge");
+    networkBadge.classList.remove("connected");
+    networkBadge.innerHTML = '<i class="fas fa-network-wired"></i> Offline';
+    
+    const modeBadge = document.getElementById("mode-badge");
+    modeBadge.innerHTML = '<i class="fas fa-laptop-code"></i> Simulator';
+    modeBadge.style.color = "var(--secondary)";
+    
+    document.getElementById("sim-role-group").style.display = "flex";
+    showToast("Wallet disconnected. Reverted to Simulator Mode.", "info");
+    updateFallbackUI();
+}
+
+function updateFallbackUI() {
+    const fallback = document.getElementById("wallet-disconnected-fallback");
+    const pages = document.querySelectorAll(".dashboard-page");
+    if (!fallback) return;
+    
+    if (isSimulatorMode || userWalletAddress) {
+        fallback.style.display = "none";
+        pages.forEach(p => {
+            p.style.display = "";
+        });
+    } else {
+        fallback.style.display = "block";
+        pages.forEach(p => {
+            p.style.display = "none";
+        });
+    }
+}
+
+function isIncidentRelevant(inc) {
+    if (isSimulatorMode || !userWalletAddress) return true;
+    const addr = userWalletAddress.toLowerCase();
+    return (inc.reporter.toLowerCase() === addr || inc.vendorAddress.toLowerCase() === addr);
+}
+
+// Update Stats
+function updateDashboardStats() {
+    let open = 0, assigned = 0, resolved = 0, breached = 0;
+    
+    Object.values(simulatedIncidents).forEach(inc => {
+        if (!isIncidentRelevant(inc)) return;
+        
+        if (inc.status === 0) open++;
+        if (inc.status === 1) assigned++;
+        if (inc.status === 2) resolved++;
+        if (inc.status === 3) breached++;
+    });
+    
+    document.getElementById("stat-open").innerText = open;
+    document.getElementById("stat-assigned").innerText = assigned;
+    document.getElementById("stat-resolved").innerText = resolved;
+    document.getElementById("stat-breached").innerText = breached;
+    
+    updateDropdowns();
+    if (typeof renderOverviewIncidents === "function") {
+        renderOverviewIncidents();
+    }
+}
+
+function updateDropdowns() {
+    const assignSelect = document.getElementById("assign-id");
+    const resolveSelect = document.getElementById("resolve-id");
+    const auditSelect = document.getElementById("audit-id");
+    
+    if (!assignSelect || !resolveSelect || !auditSelect) return;
+    
+    assignSelect.innerHTML = "";
+    resolveSelect.innerHTML = "";
+    auditSelect.innerHTML = "";
+    
+    let openCount = 0;
+    let assignedCount = 0;
+    let totalCount = 0;
+    
+    Object.values(simulatedIncidents).forEach(inc => {
+        if (!isIncidentRelevant(inc)) return;
+
+        const id = inc.incidentId;
+        totalCount++;
+        
+        // Add to audit dropdown
+        const optAudit = document.createElement("option");
+        optAudit.value = id;
+        optAudit.innerText = id;
+        auditSelect.appendChild(optAudit);
+        
+        if (inc.status === 0) { // OPEN
+            openCount++;
+            const optAssign = document.createElement("option");
+            optAssign.value = id;
+            optAssign.innerText = id;
+            assignSelect.appendChild(optAssign);
+        } else if (inc.status === 1) { // ASSIGNED
+    const isVendor = isSimulatorMode || (!isSimulatorMode && userWalletAddress && inc.vendorAddress && inc.vendorAddress.toLowerCase() === userWalletAddress.toLowerCase());
+    if (isVendor) {
+        assignedCount++;
+        const optResolve = document.createElement("option");
+        optResolve.value = id;
+        optResolve.innerText = id;
+        resolveSelect.appendChild(optResolve);
+    }
+}
+    });
+    
+    if (openCount === 0) {
+        assignSelect.innerHTML = '<option value="">No Open Incidents Available</option>';
+    }
+    if (assignedCount === 0) {
+        resolveSelect.innerHTML = '<option value="">No Assigned Incidents Available</option>';
+    }
+    if (totalCount === 0) {
+        auditSelect.innerHTML = '<option value="">No Incidents Available</option>';
+    }
+}
+
+// Render Event Logs
+function renderLogs() {
+    const list = document.getElementById("audit-logs-list");
+    list.innerHTML = "";
+    
+    simulatedLogs.slice().reverse().forEach(log => {
+        const tr = document.createElement("tr");
+        const tx = log.tx_hash || log.tx;
+        tr.innerHTML = `
+            <td><span class="log-tag ${log.type}">${log.type.toUpperCase()}</span></td>
+            <td><span class="blockchain-address">${log.incidentId}</span></td>
+            <td>${log.detail}</td>
+            <td>${log.timestamp}</td>
+            <td>
+                ${tx && typeof tx === 'string' && tx.length > 0 ? `<a href="https://amoy.polygonscan.com/tx/${tx}" target="_blank" class="blockchain-address" title="${tx}" style="color: var(--secondary); text-decoration: none;">
+                    ${tx.substring(0,8)}... <i class="fas fa-external-link-alt" style="font-size:0.7rem;"></i>
+                </a>` : '—'}
+            </td>
+        `;
+        list.appendChild(tr);
+    });
+}
+
+// --- Forms Submission Handling ---
+
+// 1. Stamp Incident
+async function handleStamp(e) {
+    e.preventDefault();
+    const id = document.getElementById("stamp-id").value;
+    const gps = document.getElementById("stamp-gps").value;
+    const photo = document.getElementById("stamp-photo").value;
+    const type = parseInt(document.getElementById("stamp-type").value);
+    const severity = parseInt(document.getElementById("stamp-severity").value);
+    const health = document.getElementById("stamp-health").checked;
+    const reporter = document.getElementById("stamp-reporter").value;
+    
+    if (!photo) {
+        showToast("Please upload an evidence image first!", "error");
+        return;
+    }
+    
+    if (!gps) {
+        showToast("Please pin coordinates on the map!", "error");
+        return;
+    }
+    
+    if (isSimulatorMode) {
+        if (currentRole !== "STAMPER_ROLE" && currentRole !== "DEFAULT_ADMIN_ROLE") {
+            showToast("Access Denied: STAMPER_ROLE required", "error");
+            return;
+        }
+    }
+    
+    if (simulatedIncidents[id]) {
+        showToast("Incident ID already exists!", "error");
+        return;
+    }
+    
+    showToast("Processing request...", "info");
+    const sla = type === 1 ? 7200 : 14400; // 2h sewage, 4h waterlogging
+    let txHash = "0x" + Array.from({length:64}, () => Math.floor(Math.random()*16).toString(16)).join("");
+    const timestampNow = new Date().toLocaleString();
+    
+    try {
+        if (!isSimulatorMode && contractInstance) {
+            showToast("Awaiting wallet confirmation...", "info");
+            const feeData = await web3Provider.getFeeData();
+            const minPriority = ethers.parseUnits("30", "gwei");
+            const priorityFee = feeData.maxPriorityFeePerGas > minPriority ? feeData.maxPriorityFeePerGas : minPriority;
+            const maxFee = feeData.maxFeePerGas > priorityFee ? feeData.maxFeePerGas : priorityFee + ethers.parseUnits("5", "gwei");
+            
+            const tx = await contractInstance.stampIncident(id, gps, photo, type, severity, health, reporter, {
+                maxPriorityFeePerGas: priorityFee,
+                maxFeePerGas: maxFee
+            });
+            await tx.wait();
+            txHash = tx.hash;
+        }
+
+        const { error: incErr } = await supabaseClient.from('incidents').insert([{
+            incident_id: id,
+            reporter: isSimulatorMode ? reporter : userWalletAddress,
+            gps_coords: gps,
+            photo_hash: photo,
+            incident_type: type,
+            severity: severity,
+            is_health_risk: health,
+            stamped_at: Math.floor(Date.now() / 1000),
+            sla_deadline: Math.floor(Date.now() / 1000) + sla,
+            vendor_address: "0x0000000000000000000000000000000000000000",
+            status: 0,
+            resolution_hash: "",
+            sla_breached: false,
+            health_advisory_lifted: false,
+            resolved_at: 0
+        }]);
+        if (incErr) throw incErr;
+        
+        const { error: logErr } = await supabaseClient.from('logs').insert([{
+            type: "stamped",
+            incident_id: id,
+            detail: `Type: ${type === 0 ? "Waterlogging" : "Sewage"}, Severity: ${severity}, GPS: ${gps}`,
+            timestamp: timestampNow,
+            tx_hash: txHash
+        }]);
+        if (logErr) throw logErr;
+        
+        await loadSupabaseDB();
+        
+        resetUploadZone("stamp-upload-zone", "stamp-preview-box", "stamp-photo");
+        regenerateIncidentUUID();
+        showToast(`Incident stamped successfully! Tx: ${txHash.substring(0,10)}...`, "success");
+    } catch (e) {
+        console.error("Stamp error:", e);
+        showToast(`Error: ${e.reason || e.message || "Failed to process request"}`, "error");
+    }
+}
+
+// 2. Assign Vendor
+async function handleAssign(e) {
+    e.preventDefault();
+    const id = document.getElementById("assign-id").value;
+    const vendor = document.getElementById("assign-vendor").value;
+    
+    if (isSimulatorMode) {
+        if (currentRole !== "STAMPER_ROLE" && currentRole !== "DEFAULT_ADMIN_ROLE") {
+            showToast("Access Denied: STAMPER_ROLE required", "error");
+            return;
+        }
+    }
+    
+    const inc = simulatedIncidents[id];
+    if (!inc) {
+        showToast("Incident not found!", "error");
+        return;
+    }
+    if (inc.status !== 0) {
+        showToast("Incident must be OPEN to assign vendor!", "error");
+        return;
+    }
+    if (!isSimulatorMode && inc.reporter.toLowerCase() !== userWalletAddress?.toLowerCase() && currentRole !== "DEFAULT_ADMIN_ROLE") {
+        showToast("Only the original reporter can assign the vendor!", "error");
+        return;
+    }
+    
+    showToast("Processing assignment...", "info");
+    let txHash = "0x" + Array.from({length:64}, () => Math.floor(Math.random()*16).toString(16)).join("");
+    const timestampNow = new Date().toLocaleString();
+    
+    try {
+        if (!isSimulatorMode && contractInstance) {
+            showToast("Awaiting wallet confirmation...", "info");
+            const feeData = await web3Provider.getFeeData();
+            const minPriority = ethers.parseUnits("30", "gwei");
+            const priorityFee = feeData.maxPriorityFeePerGas > minPriority ? feeData.maxPriorityFeePerGas : minPriority;
+            const maxFee = feeData.maxFeePerGas > priorityFee ? feeData.maxFeePerGas : priorityFee + ethers.parseUnits("5", "gwei");
+
+            const tx = await contractInstance.assignVendor(id, vendor, {
+                maxPriorityFeePerGas: priorityFee,
+                maxFeePerGas: maxFee
+            });
+            await tx.wait();
+            txHash = tx.hash;
+        }
+
+        const { error: incErr } = await supabaseClient.from('incidents').update({
+            vendor_address: vendor,
+            status: 1
+        }).eq('incident_id', id);
+        if (incErr) throw incErr;
+        
+        const { error: logErr } = await supabaseClient.from('logs').insert([{
+            type: "assigned",
+            incident_id: id,
+            detail: `Assigned Vendor: ${vendor.substring(0,8)}...`,
+            timestamp: timestampNow,
+            tx_hash: txHash
+        }]);
+        if (logErr) throw logErr;
+        
+        await loadSupabaseDB();
+        
+        e.target.reset();
+        showToast(`Vendor assigned successfully to ${id}! Tx: ${txHash.substring(0,10)}...`, "success");
+    } catch (e) {
+        console.error("Assign error:", e);
+        showToast(`Error: ${e.reason || e.message || "Failed to assign vendor"}`, "error");
+    }
+}
+
+// 3. Mark Resolved
+async function handleResolve(e) {
+    e.preventDefault();
+    const id = document.getElementById("resolve-id").value;
+    const hash = document.getElementById("resolve-hash").value;
+    const healthLifted = document.getElementById("resolve-health").checked;
+
+    if (!hash) {
+        showToast("Please upload a resolution evidence photo first!", "error");
+        return;
+    }
+
+    // Basic checks (same as simulator)
+    const inc = simulatedIncidents[id];
+    if (!inc) {
+        showToast("Incident not found!", "error");
+        return;
+    }
+    if (inc.status !== 1) {
+        showToast("Incident must be ASSIGNED to resolve!", "error");
+        return;
+    }
+
+    // In Web3 mode ensure the connected wallet is the assigned vendor (or admin)
+    if (!isSimulatorMode) {
+        if (!userWalletAddress) {
+            showToast("Wallet not connected", "error");
+            return;
+        }
+        if (inc.vendorAddress?.toLowerCase() !== userWalletAddress?.toLowerCase() && currentRole !== "DEFAULT_ADMIN_ROLE") {
+            showToast("Only the assigned vendor can resolve this incident!", "error");
+            return;
+        }
+    }
+
+    showToast("Processing resolution...", "info");
+    const now = Math.floor(Date.now() / 1000);
+    const breached = now > inc.slaDeadline;
+    const newStatus = breached ? 3 : 2;
+    const timestampNow = new Date().toLocaleString();
+    let txHash = isSimulatorMode ? "0x" + Array.from({length:64}, () => Math.floor(Math.random()*16).toString(16)).join("") : null;
+
+    try {
+        if (!isSimulatorMode && contractInstance) {
+            showToast("Awaiting wallet confirmation...", "info");
+            const feeData = await web3Provider.getFeeData();
+            const minPriority = ethers.parseUnits("30", "gwei");
+            const priorityFee = feeData.maxPriorityFeePerGas > minPriority ? feeData.maxPriorityFeePerGas : minPriority;
+            const maxFee = feeData.maxFeePerGas > priorityFee ? feeData.maxFeePerGas : priorityFee + ethers.parseUnits("5", "gwei");
+            const tx = await contractInstance.markResolved(id, hash, healthLifted, {
+                maxPriorityFeePerGas: priorityFee,
+                maxFeePerGas: maxFee
+            });
+            await tx.wait();
+            txHash = tx.hash;
+        }
+
+        const { error: incErr } = await supabaseClient.from('incidents').update({
+            resolution_hash: hash,
+            resolved_at: now,
+            sla_breached: breached,
+            health_advisory_lifted: healthLifted,
+            status: newStatus
+        }).eq('incident_id', id);
+        if (incErr) throw incErr;
+
+        const { error: logErr } = await supabaseClient.from('logs').insert([{
+            type: "resolved",
+            incident_id: id,
+            detail: `Resolved with hash: ${hash.substring(0,10)}... ${breached ? "(SLA BREACHED)" : "(SLA MET)"}`,
+            timestamp: timestampNow,
+            tx_hash: txHash
+        }]);
+        if (logErr) throw logErr;
+
+        await loadSupabaseDB();
+        resetUploadZone("resolve-upload-zone", "resolve-preview-box", "resolve-hash");
+        e.target.reset();
+        showToast(`Incident marked resolved! Tx: ${txHash ? txHash.substring(0,10) + '...' : 'N/A'}`, "success");
+    } catch (e) {
+        console.error("Resolve error:", e);
+        showToast(`Error: ${e.reason || e.message || "Failed to resolve incident"}`, "error");
+    }
+}
+
+// 4. Emit Audit Record
+async function handleAuditEmit(e) {
+    e.preventDefault();
+    const id = document.getElementById("audit-id").value;
+    
+    if (isSimulatorMode) {
+        if (currentRole !== "AUDITOR_ROLE" && currentRole !== "DEFAULT_ADMIN_ROLE") {
+            showToast("Access Denied: AUDITOR_ROLE required", "error");
+            return;
+        }
+    }
+    
+    if (!simulatedIncidents[id]) {
+        showToast("Incident not found in registry!", "error");
+        return;
+    }
+    
+    showToast("Processing audit export...", "info");
+    let txHash = "0x" + Array.from({length:64}, () => Math.floor(Math.random()*16).toString(16)).join("");
+    const timestampNow = new Date().toLocaleString();
+    
+    try {
+        if (!isSimulatorMode && contractInstance) {
+            showToast("Awaiting wallet confirmation...", "info");
+            const feeData = await web3Provider.getFeeData();
+            const minPriority = ethers.parseUnits("30", "gwei");
+            const priorityFee = feeData.maxPriorityFeePerGas > minPriority ? feeData.maxPriorityFeePerGas : minPriority;
+            const maxFee = feeData.maxFeePerGas > priorityFee ? feeData.maxFeePerGas : priorityFee + ethers.parseUnits("5", "gwei");
+
+            const tx = await contractInstance.emitAuditRecord(id, {
+                maxPriorityFeePerGas: priorityFee,
+                maxFeePerGas: maxFee
+            });
+            await tx.wait();
+            txHash = tx.hash;
+        }
+        
+        const { error: logErr } = await supabaseClient.from('logs').insert([{
+            type: "audited",
+            incident_id: id,
+            detail: isSimulatorMode ? `Audit record exported by system` : `Audit record exported on-chain`,
+            timestamp: timestampNow,
+            tx_hash: txHash
+        }]);
+        if (logErr) throw logErr;
+        
+        await loadSupabaseDB();
+        
+        e.target.reset();
+        showToast(`Audit Record emitted for ${id}! Tx: ${txHash.substring(0,10)}...`, "success");
+    } catch (e) {
+        console.error("Audit error:", e);
+        showToast(`Error: ${e.reason || e.message || "Failed to emit audit record"}`, "error");
+    }
+}
+
+// 5. Explorer Detail Search
+async function handleSearch(e) {
+    e.preventDefault();
+    const id = document.getElementById("search-id").value;
+    const detailBox = document.getElementById("search-detail");
+    
+    detailBox.innerHTML = `<p style="text-align:center;color:var(--text-secondary);"><i class="fas fa-spinner fa-spin"></i> Reading registry ledger from Supabase...</p>`;
+    
+    try {
+        const { data, error } = await supabaseClient.from('incidents').select('*').eq('incident_id', id).single();
+        
+        if (error || !data) {
+            detailBox.innerHTML = `<p style="text-align:center;color:var(--color-breached);"><i class="fas fa-times-circle"></i> Incident ID "${id}" not found in registry.</p>`;
+            return;
+        }
+        
+        const inc = {
+            incidentId: data.incident_id,
+            reporter: data.reporter,
+            gpsCoords: data.gps_coords,
+            photoHash: data.photo_hash,
+            incidentType: Number(data.incident_type),
+            severity: Number(data.severity),
+            isHealthRisk: data.is_health_risk,
+            stampedAt: Number(data.stamped_at),
+            slaDeadline: Number(data.sla_deadline),
+            vendorAddress: data.vendor_address,
+            status: Number(data.status),
+            resolutionHash: data.resolution_hash,
+            slaBreached: data.sla_breached,
+            healthAdvisoryLifted: data.health_advisory_lifted,
+            resolvedAt: Number(data.resolved_at)
+        };
+        renderDetails(inc, detailBox);
+    } catch (err) {
+        console.error(err);
+        detailBox.innerHTML = `<p style="text-align:center;color:var(--color-breached);"><i class="fas fa-times-circle"></i> Failed to fetch incident details.</p>`;
+    }
+}
+
+function renderDetails(inc, container) {
+    const types = ["WATERLOGGING", "SEWAGE"];
+    const statuses = ["OPEN", "ASSIGNED", "RESOLVED", "BREACHED"];
+    
+    const stampedDate = new Date(inc.stampedAt * 1000).toLocaleString();
+    const slaDeadlineDate = new Date(inc.slaDeadline * 1000).toLocaleString();
+    const resolvedDate = inc.resolvedAt > 0 ? new Date(inc.resolvedAt * 1000).toLocaleString() : "N/A";
+    
+    container.innerHTML = `
+        <div class="search-results">
+            <h4 style="font-family:var(--font-heading);font-size:1.15rem;margin-bottom:1.25rem;display:flex;justify-content:space-between;align-items:center;">
+                <span>ID: ${inc.incidentId}</span>
+                <span class="status-badge ${statuses[inc.status]}">${statuses[inc.status]}</span>
+            </h4>
+            <div class="detail-row">
+                <span>Incident Type</span>
+                <span>${types[inc.incidentType]}</span>
+            </div>
+            <div class="detail-row">
+                <span>Severity Scale</span>
+                <span>${inc.severity} / 5</span>
+            </div>
+            <div class="detail-row">
+                <span>Health Risk Flag</span>
+                <span>${inc.isHealthRisk ? "⚠️ Yes (High Risk)" : "✅ No"}</span>
+            </div>
+            <div class="detail-row">
+                <span>Reporter Address</span>
+                <span class="blockchain-address">${inc.reporter}</span>
+            </div>
+            <div class="detail-row">
+                <span>GPS Location Coordinates</span>
+                <span>${inc.gpsCoords}</span>
+            </div>
+            <div class="detail-row">
+                <span>Evidence IPFS CID</span>
+                <span class="blockchain-address">
+                    <a href="https://ipfs.io/ipfs/${inc.photoHash}" target="_blank">${inc.photoHash} <i class="fas fa-external-link-alt" style="font-size:0.7rem;"></i></a>
+                </span>
+            </div>
+            <div class="detail-row">
+                <span>Stamped Timestamp</span>
+                <span>${stampedDate}</span>
+            </div>
+            <div class="detail-row">
+                <span>SLA Expiration Date</span>
+                <span>${slaDeadlineDate}</span>
+            </div>
+            <div class="detail-row">
+                <span>Contracted Vendor</span>
+                <span class="blockchain-address">${inc.vendorAddress === "0x0000000000000000000000000000000000000000" ? "Unassigned" : inc.vendorAddress}</span>
+            </div>
+            <div class="detail-row">
+                <span>Resolved Timestamp</span>
+                <span>${resolvedDate}</span>
+            </div>
+            <div class="detail-row">
+                <span>Resolution IPFS CID</span>
+                <span class="blockchain-address">
+                    ${inc.resolutionHash ? `<a href="https://ipfs.io/ipfs/${inc.resolutionHash}" target="_blank">${inc.resolutionHash} <i class="fas fa-external-link-alt" style="font-size:0.7rem;"></i></a>` : "Unresolved"}
+                </span>
+            </div>
+            <div class="detail-row">
+                <span>SLA Audit Status</span>
+                <span>${inc.resolvedAt > 0 ? (inc.slaBreached ? "❌ Breached Deadline" : "✅ Completed within SLA Window") : "🕒 Pending SLA timer"}</span>
+            </div>
+            <div class="detail-row">
+                <span>Biohazard containment Lifted</span>
+                <span>${inc.healthAdvisoryLifted ? "✅ Containment Verified" : "🕒 Advisory active / pending"}</span>
+            </div>
+        </div>
+    `;
+}
+
+// Reset Upload Zone UI
+function resetUploadZone(zoneId, previewBoxId, hiddenInputId) {
+    const zone = document.getElementById(zoneId);
+    const previewBox = document.getElementById(previewBoxId);
+    const hiddenInput = document.getElementById(hiddenInputId);
+    const innerContent = zone.querySelector(".upload-inner");
+    
+    hiddenInput.value = "";
+    previewBox.style.display = "none";
+    innerContent.style.display = "block";
+}
+
+let currentOverviewFilter = "ALL";
+
+function initOverviewFilters() {
+    const btnAll = document.getElementById("btn-filter-all");
+    const btnOpen = document.getElementById("btn-filter-open");
+    const btnAssigned = document.getElementById("btn-filter-assigned");
+    const btnResolved = document.getElementById("btn-filter-resolved");
+    
+    if (btnAll) btnAll.addEventListener("click", (e) => setOverviewFilter("ALL", e.target));
+    if (btnOpen) btnOpen.addEventListener("click", (e) => setOverviewFilter("OPEN", e.target));
+    if (btnAssigned) btnAssigned.addEventListener("click", (e) => setOverviewFilter("ASSIGNED", e.target));
+    if (btnResolved) btnResolved.addEventListener("click", (e) => setOverviewFilter("RESOLVED", e.target));
+}
+
+function setOverviewFilter(filterStr, btnElement) {
+    currentOverviewFilter = filterStr;
+    const buttons = document.querySelectorAll(".filter-buttons .badge-mode");
+    buttons.forEach(b => b.classList.remove("active"));
+    btnElement.classList.add("active");
+    renderOverviewIncidents();
+}
+
+function renderOverviewIncidents() {
+    const list = document.getElementById("overview-incident-list");
+    if (!list) return;
+    list.innerHTML = "";
+    
+    let count = 0;
+    Object.values(simulatedIncidents).forEach(inc => {
+        if (!isIncidentRelevant(inc)) return;
+        
+        if (currentOverviewFilter === "OPEN" && inc.status !== 0) return;
+        if (currentOverviewFilter === "ASSIGNED" && inc.status !== 1) return;
+        if (currentOverviewFilter === "RESOLVED" && (inc.status !== 2 && inc.status !== 3)) return;
+        
+        count++;
+        const types = ["WATERLOGGING", "SEWAGE"];
+        const statuses = ["OPEN", "ASSIGNED", "RESOLVED", "BREACHED"];
+        
+        const item = document.createElement("div");
+        item.className = "card info-card";
+        item.style.padding = "1rem";
+        item.style.cursor = "pointer";
+        item.style.transition = "transform 0.2s, box-shadow 0.2s";
+        item.style.borderLeft = `4px solid var(--color-${statuses[inc.status].toLowerCase()})`;
+        
+        item.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 0.5rem;">
+                <strong style="font-family: monospace;">${inc.incidentId}</strong>
+                <span class="status-badge ${statuses[inc.status]}">${statuses[inc.status]}</span>
+            </div>
+            <div style="font-size: 0.85rem; color: var(--text-secondary);">
+                ${types[inc.incidentType]} | Severity: ${inc.severity}/5
+            </div>
+        `;
+        
+        item.onmouseenter = () => {
+            item.style.transform = "translateY(-2px)";
+            item.style.boxShadow = "0 4px 12px rgba(0,0,0,0.1)";
+        };
+        item.onmouseleave = () => {
+            item.style.transform = "translateY(0)";
+            item.style.boxShadow = "none";
+        };
+        
+        item.addEventListener("click", () => {
+            const detailBox = document.getElementById("overview-incident-detail");
+            renderDetails(inc, detailBox);
+            // Optionally scroll to detail on mobile
+        });
+        
+        list.appendChild(item);
+    });
+    
+    if (count === 0) {
+        list.innerHTML = `<p style="text-align:center; color:var(--text-muted); margin-top:2rem;">No incidents found.</p>`;
+    }
+}
+
+async function handleAdminSetup() {
+    if (!contractInstance) return;
+    try {
+        const stamperRole = ethers.id("STAMPER_ROLE");
+        const resolverRole = ethers.id("RESOLVER_ROLE");
+        
+        showToast("Granting STAMPER_ROLE to your wallet...", "info");
+        let tx = await contractInstance.grantRole(stamperRole, userWalletAddress);
+        await tx.wait();
+        
+        showToast("Granting RESOLVER_ROLE to your wallet...", "info");
+        tx = await contractInstance.grantRole(resolverRole, userWalletAddress);
+        await tx.wait();
+        
+        showToast("Success! Roles granted. You can now stamp and resolve incidents.", "success");
+    } catch (err) {
+        console.error(err);
+        showToast("Failed to grant roles. Ensure your connected wallet is the contract ADMIN.", "error");
+    }
+}
+
