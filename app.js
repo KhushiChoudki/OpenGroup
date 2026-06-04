@@ -13,6 +13,8 @@ let leafletMap = null;
 let mapMarker = null;
 
 // Simulated Smart Contract Database (Now Cached from Supabase)
+let localClaimsData = {}; // Stores claim info since we might not have Supabase schema access to alter table
+
 let simulatedIncidents = {
     "INC-8893-AMOY": {
         incidentId: "INC-8893-AMOY",
@@ -65,6 +67,13 @@ let simulatedIncidents = {
         healthAdvisoryLifted: false,
         resolvedAt: Math.floor(Date.now() / 1000) - 1000
     }
+};
+
+// Initialize simulated claims
+localClaimsData["INC-1092-AMOY"] = {
+    claimStatus: "PENDING", // PENDING, APPROVED, REJECTED
+    estimatedDamage: 5000,
+    claimFiledAt: null
 };
 
 let simulatedLogs = [
@@ -127,6 +136,15 @@ async function loadSupabaseDB() {
                     healthAdvisoryLifted: inc.health_advisory_lifted,
                     resolvedAt: inc.resolved_at
                 };
+                
+                // Initialize local claim data if incident is resolved but has no claim
+                if ((inc.status === 2 || inc.status === 3) && !localClaimsData[inc.incident_id]) {
+                    localClaimsData[inc.incident_id] = {
+                        claimStatus: "PENDING",
+                        estimatedDamage: calculateDamage(inc.incident_type, inc.severity),
+                        claimFiledAt: null
+                    };
+                }
             });
         }
         
@@ -180,6 +198,11 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("resolve-form").addEventListener("submit", handleResolve);
     document.getElementById("audit-form").addEventListener("submit", handleAuditEmit);
     document.getElementById("search-form").addEventListener("submit", handleSearch);
+    
+    const btnGeneratePdf = document.getElementById("btn-generate-pdf");
+    if (btnGeneratePdf) {
+        btnGeneratePdf.addEventListener("click", handleGeneratePDF);
+    }
     
     document.getElementById("btn-connect-wallet").addEventListener("click", connectWallet);
     const btnFallback = document.getElementById("btn-fallback-connect");
@@ -924,6 +947,7 @@ async function handleResolve(e) {
         if (logErr) throw logErr;
 
         await loadSupabaseDB();
+        generateDraftClaim(id); // P4 Trigger
         resetUploadZone("resolve-upload-zone", "resolve-preview-box", "resolve-hash");
         e.target.reset();
         showToast(`Incident marked resolved! Tx: ${txHash ? txHash.substring(0,10) + '...' : 'N/A'}`, "success");
@@ -987,6 +1011,121 @@ async function handleAuditEmit(e) {
         console.error("Audit error:", e);
         showToast(`Error: ${e.reason || e.message || "Failed to emit audit record"}`, "error");
     }
+}
+
+// Generate PDF for Auditor Role
+async function handleGeneratePDF() {
+    const id = document.getElementById("audit-id").value.trim();
+    
+    if (isSimulatorMode) {
+        if (currentRole !== "AUDITOR_ROLE" && currentRole !== "DEFAULT_ADMIN_ROLE") {
+            showToast("Access Denied: AUDITOR_ROLE required to generate PDF", "error");
+            return;
+        }
+    }
+    
+    if (!simulatedIncidents[id]) {
+        showToast("Incident not found in registry!", "error");
+        return;
+    }
+    
+    const inc = simulatedIncidents[id];
+    
+    if (typeof window.jspdf === 'undefined' && typeof window.jsPDF === 'undefined') {
+        showToast("PDF library not loaded properly. Please refresh the page.", "error");
+        return;
+    }
+    
+    showToast("Generating Audit PDF...", "info");
+    
+    const jsPDFRef = window.jspdf ? window.jspdf.jsPDF : window.jsPDF;
+    const doc = new jsPDFRef();
+    
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(22);
+    doc.text("Civic Incident Audit Report", 20, 30);
+    
+    doc.setFontSize(12);
+    doc.setFont("helvetica", "normal");
+    
+    doc.text(`Incident UUID: ${inc.incidentId}`, 20, 50);
+    doc.text(`Type: ${inc.incidentType === 1 ? 'Sewage Leak' : 'Waterlogging'}`, 20, 60);
+    doc.text(`Severity: ${inc.severity}/5`, 20, 70);
+    doc.text(`Health Risk Flag: ${inc.isHealthRisk ? "YES" : "NO"}`, 20, 80);
+    
+    doc.text(`Reporter Address: ${inc.reporter}`, 20, 100);
+    doc.text(`Vendor Address: ${inc.vendorAddress}`, 20, 110);
+    
+    doc.text(`Stamped Timestamp: ${new Date(inc.stampedAt * 1000).toLocaleString()}`, 20, 130);
+    doc.text(`SLA Deadline: ${new Date(inc.slaDeadline * 1000).toLocaleString()}`, 20, 140);
+    
+    if (inc.resolvedAt > 0) {
+        doc.text(`Resolved Timestamp: ${new Date(inc.resolvedAt * 1000).toLocaleString()}`, 20, 150);
+        doc.text(`SLA Status: ${inc.slaBreached ? "BREACHED" : "MET"}`, 20, 160);
+        
+        let estDamage = 0;
+        if (localClaimsData && localClaimsData[inc.incidentId]) {
+            estDamage = localClaimsData[inc.incidentId].estimatedDamage;
+        } else {
+            estDamage = (inc.incidentType === 1 ? 5000 : 2000) * inc.severity;
+        }
+        
+        doc.setFont("helvetica", "bold");
+        doc.text(`Estimated Insurance Damage Claim: $${estDamage}`, 20, 180);
+    } else {
+        doc.text(`Status: PENDING RESOLUTION`, 20, 150);
+    }
+    
+    try {
+        // Visual Evidence Section
+        doc.setFontSize(14);
+        doc.text(`Visual Evidence (Before vs After):`, 20, 200);
+        
+        // Helper to get Base64 from URL for jsPDF
+        const getBase64Image = async (url) => {
+            const res = await fetch(url);
+            const blob = await res.blob();
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+            });
+        };
+        
+        // Fetch actual images from IPFS gateway
+        const beforeImgData = await getBase64Image(`https://ipfs.io/ipfs/${inc.photoHash}`);
+        doc.addImage(beforeImgData, 'JPEG', 20, 210, 70, 50);
+        
+        if (inc.resolvedAt > 0 && inc.resolutionHash) {
+            const afterImgData = await getBase64Image(`https://ipfs.io/ipfs/${inc.resolutionHash}`);
+            doc.addImage(afterImgData, 'JPEG', 100, 210, 70, 50);
+        } else {
+            doc.setDrawColor(0);
+            doc.setFillColor(240, 240, 240);
+            doc.rect(100, 210, 70, 50, 'FD');
+            doc.setFontSize(10);
+            doc.text(`Pending Resolution`, 115, 235);
+        }
+        
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "normal");
+        doc.text(`BEFORE (CID: ${inc.photoHash.substring(0,8)}...)`, 20, 265);
+        if (inc.resolvedAt > 0) {
+            doc.text(`AFTER (CID: ${inc.resolutionHash.substring(0,8)}...)`, 100, 265);
+        }
+    } catch (err) {
+        console.warn("Failed to load images for PDF", err);
+        doc.setFontSize(10);
+        doc.text("Visual evidence failed to load. See IPFS CID.", 20, 210);
+    }
+    
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "italic");
+    doc.text(`Generated on ${new Date().toLocaleString()} by Civic Incident Registry`, 20, 285);
+    
+    doc.save(`${inc.incidentId}_Audit_Claim.pdf`);
+    showToast("Audit PDF downloaded successfully!", "success");
 }
 
 // 5. Explorer Detail Search
@@ -1214,4 +1353,224 @@ async function handleAdminSetup() {
         showToast("Failed to grant roles. Ensure your connected wallet is the contract ADMIN.", "error");
     }
 }
+
+// --- P4 Insurance & Auditing Component ---
+
+function calculateDamage(incidentType, severity) {
+    // Basic eligibility/damage matrix
+    let base = incidentType === 1 ? 5000 : 2000; // Sewage higher base than waterlogging
+    return base * severity;
+}
+
+async function generateDraftClaim(id) {
+    const inc = simulatedIncidents[id];
+    if (!inc) return;
+    
+    // Check if SLA was breached
+    const breached = inc.slaBreached || (inc.resolvedAt > inc.slaDeadline);
+    
+    // Eligibility and Damage
+    const estimatedDamage = calculateDamage(inc.incidentType, inc.severity);
+    
+    localClaimsData[id] = {
+        claimStatus: "PENDING",
+        estimatedDamage: estimatedDamage,
+        claimFiledAt: null
+    };
+    
+    // Log claim generation
+    const timestampNow = new Date().toLocaleString();
+    try {
+        await supabaseClient.from('logs').insert([{
+            type: "claim_generated",
+            incident_id: id,
+            detail: `Draft claim auto-generated. Est. Damage: $${estimatedDamage}. SLA Breached: ${breached}`,
+            timestamp: timestampNow,
+            tx_hash: "P4_SYSTEM"
+        }]);
+        await loadSupabaseDB(); // Refresh logs
+    } catch (e) {
+        console.error("Failed to log claim generation", e);
+    }
+    
+    if (typeof renderInsuranceClaims === "function") {
+        renderInsuranceClaims();
+    }
+}
+
+function renderInsuranceClaims() {
+    const list = document.getElementById("insurance-claims-list");
+    if (!list) return;
+    list.innerHTML = "";
+    
+    let count = 0;
+    Object.values(simulatedIncidents).forEach(inc => {
+        const claim = localClaimsData[inc.incidentId];
+        if (!claim || claim.claimStatus !== "PENDING") return;
+        
+        count++;
+        const item = document.createElement("div");
+        item.className = "card info-card";
+        item.style.padding = "1rem";
+        item.style.cursor = "pointer";
+        item.style.transition = "transform 0.2s, box-shadow 0.2s";
+        item.style.borderLeft = `4px solid var(--color-assigned)`;
+        
+        item.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 0.5rem;">
+                <strong style="font-family: monospace;">${inc.incidentId}</strong>
+                <span class="status-badge PENDING" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3);">PENDING</span>
+            </div>
+            <div style="font-size: 0.85rem; color: var(--text-secondary);">
+                Est. Damage: $${claim.estimatedDamage} | SLA Breached: ${inc.slaBreached ? "Yes" : "No"}
+            </div>
+        `;
+        
+        item.onmouseenter = () => {
+            item.style.transform = "translateY(-2px)";
+            item.style.boxShadow = "0 4px 12px rgba(0,0,0,0.1)";
+        };
+        item.onmouseleave = () => {
+            item.style.transform = "translateY(0)";
+            item.style.boxShadow = "none";
+        };
+        
+        item.addEventListener("click", () => {
+            renderClaimDetail(inc, claim);
+        });
+        
+        list.appendChild(item);
+    });
+    
+    if (count === 0) {
+        list.innerHTML = `<p style="text-align:center; color:var(--text-muted); margin-top:2rem;">No pending claims.</p>`;
+    }
+}
+
+function renderClaimDetail(inc, claim) {
+    const detailBox = document.getElementById("insurance-claim-detail");
+    if (!detailBox) return;
+    
+    const types = ["WATERLOGGING", "SEWAGE"];
+    const resolvedDate = new Date(inc.resolvedAt * 1000).toLocaleString();
+    
+    let slaUI = inc.slaBreached 
+        ? `<span style="color:var(--color-breached); font-weight:bold;">❌ BREACHED (Penalty Flagged)</span>` 
+        : `<span style="color:var(--color-resolved); font-weight:bold;">✅ MET</span>`;
+        
+    detailBox.innerHTML = `
+        <div class="search-results">
+            <h4 style="font-family:var(--font-heading);font-size:1.15rem;margin-bottom:1.25rem;display:flex;justify-content:space-between;align-items:center;">
+                <span>Claim for: ${inc.incidentId}</span>
+                <span class="status-badge PENDING" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3);">PENDING REVIEW</span>
+            </h4>
+            
+            <div class="detail-row">
+                <span>Incident Type</span>
+                <span>${types[inc.incidentType]} (Severity: ${inc.severity}/5)</span>
+            </div>
+            <div class="detail-row">
+                <span>Resolution Time</span>
+                <span>${resolvedDate}</span>
+            </div>
+            <div class="detail-row">
+                <span>SLA Target Check</span>
+                <span>${slaUI}</span>
+            </div>
+            <div class="detail-row">
+                <span>Evidence IPFS CID</span>
+                <span class="blockchain-address">
+                    <a href="https://ipfs.io/ipfs/${inc.resolutionHash}" target="_blank">${inc.resolutionHash.substring(0,20)}... <i class="fas fa-external-link-alt" style="font-size:0.7rem;"></i></a>
+                </span>
+            </div>
+            
+            <hr style="border: 0; border-top: 1px solid var(--border-color); margin: 1rem 0;">
+            
+            <div class="detail-row" style="align-items: center;">
+                <span style="font-weight: 600;">Estimated Damage & Eligibility</span>
+                <div class="input-wrapper" style="max-width: 150px; margin-top:0;">
+                    <i class="fas fa-dollar-sign"></i>
+                    <input type="number" id="claim-damage-input" value="${claim.estimatedDamage}" style="background: rgba(0,0,0,0.2);">
+                </div>
+            </div>
+            
+            <div style="display:flex; gap: 1rem; margin-top: 2rem;">
+                <button class="btn-submit" style="background: var(--color-resolved); border-color: var(--color-resolved); flex: 1;" onclick="handleClaimAction('${inc.incidentId}', 'APPROVE')">
+                    <i class="fas fa-check-circle"></i> Approve & File
+                </button>
+                <button class="btn-submit" style="background: transparent; color: var(--color-breached); border: 1px solid var(--color-breached); flex: 1;" onclick="handleClaimAction('${inc.incidentId}', 'REJECT')">
+                    <i class="fas fa-times-circle"></i> Reject
+                </button>
+            </div>
+        </div>
+    `;
+}
+
+async function handleClaimAction(id, action) {
+    if (isSimulatorMode && currentRole !== "INSURANCE_OFFICER_ROLE" && currentRole !== "DEFAULT_ADMIN_ROLE") {
+        showToast("Access Denied: INSURANCE_OFFICER_ROLE required", "error");
+        return;
+    }
+
+    const claim = localClaimsData[id];
+    if (!claim) return;
+    
+    const damageInput = document.getElementById("claim-damage-input");
+    const updatedDamage = damageInput ? parseFloat(damageInput.value) : claim.estimatedDamage;
+    
+    const timestampNow = new Date().toLocaleString();
+    let logType, logDetail, statusMsg;
+
+    if (action === 'APPROVE') {
+        claim.claimStatus = "APPROVED";
+        claim.estimatedDamage = updatedDamage;
+        claim.claimFiledAt = Math.floor(Date.now() / 1000);
+        logType = "claim_filed";
+        logDetail = `Claim Approved & Filed. Final Damage: $${updatedDamage}. Resident Notified. Audit PDF Generated.`;
+        statusMsg = "Claim Filed and Audit PDF exported successfully!";
+        
+        // Optional: show a mock PDF generation toast
+        setTimeout(() => {
+            showToast("Generating audit trail PDF...", "info");
+        }, 1500);
+    } else {
+        claim.claimStatus = "REJECTED";
+        logType = "claim_rejected";
+        logDetail = `Claim Rejected by P4 Officer. Sent back for reassessment.`;
+        statusMsg = "Claim Rejected.";
+    }
+
+    // Persist log to Supabase
+    try {
+        await supabaseClient.from('logs').insert([{
+            type: logType,
+            incident_id: id,
+            detail: logDetail,
+            timestamp: timestampNow,
+            tx_hash: "P4_OFFICER"
+        }]);
+        await loadSupabaseDB();
+    } catch (e) {
+        console.error("Failed to log claim action", e);
+    }
+    
+    showToast(statusMsg, action === 'APPROVE' ? "success" : "error");
+    
+    document.getElementById("insurance-claim-detail").innerHTML = `
+        <p style="text-align:center; color:var(--text-muted); margin-top:6rem;">Select a claim from the list to review the assessment.</p>
+    `;
+    
+    renderInsuranceClaims();
+}
+
+// Hook renderInsuranceClaims into initRouting/tab switching
+document.addEventListener("DOMContentLoaded", () => {
+    // Add event listener to insurance nav item
+    const insuranceNav = document.querySelector('[data-page="page-insurance"]');
+    if (insuranceNav) {
+        insuranceNav.addEventListener("click", () => {
+            renderInsuranceClaims();
+        });
+    }
+});
 

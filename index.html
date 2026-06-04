@@ -35,6 +35,9 @@
                 <a href="#" class="nav-item" data-page="page-audit">
                     <i class="fas fa-file-invoice"></i> Auditor Portal
                 </a>
+                <a href="#" class="nav-item" data-page="page-insurance">
+                    <i class="fas fa-file-shield"></i> Insurance Portal
+                </a>
                 <a href="#" class="nav-item" data-page="page-search">
                     <i class="fas fa-search"></i> Registry Explorer
                 </a>
@@ -81,6 +84,7 @@
                             <option value="STAMPER_ROLE">STAMPER_ROLE</option>
                             <option value="RESOLVER_ROLE">RESOLVER_ROLE</option>
                             <option value="AUDITOR_ROLE">AUDITOR_ROLE</option>
+                            <option value="INSURANCE_OFFICER_ROLE">INSURANCE_OFFICER</option>
                             <option value="DEFAULT_ADMIN_ROLE">DEFAULT_ADMIN</option>
                         </select>
                     </div>
@@ -402,6 +406,9 @@
                             <button type="submit" class="btn-submit">
                                 <i class="fas fa-bullhorn"></i> Broadcast Audit Event
                             </button>
+                            <button type="button" class="btn-submit" id="btn-generate-pdf" style="margin-top: 1rem; background: var(--secondary); border-color: var(--secondary);">
+                                <i class="fas fa-file-pdf"></i> Download Audit & Insurance Claim PDF
+                            </button>
                         </form>
                     </div>
                 </div>
@@ -432,6 +439,31 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- 6. INSURANCE PORTAL (P4) -->
+                <div class="dashboard-page" id="page-insurance">
+                    <section class="overview-grid" style="grid-template-columns: 1fr 1fr;">
+                        <!-- Pending Claims List -->
+                        <div class="recent-logs-card" style="margin-bottom: 2rem; display: flex; flex-direction: column;">
+                            <div class="recent-logs-header">
+                                <h3><i class="fas fa-list-ul"></i> Pending Claims List</h3>
+                                <span class="sub-label">Awaiting P4 Officer Review</span>
+                            </div>
+                            <div class="incident-list-scrollable" id="insurance-claims-list" style="flex: 1; max-height: 500px; overflow-y:auto; display:flex; flex-direction:column; gap:0.75rem; margin-top:1rem; padding-right: 0.5rem;">
+                                <!-- Populated dynamically -->
+                                <p style="text-align:center; color:var(--text-muted); margin-top:2rem;">No pending claims.</p>
+                            </div>
+                        </div>
+
+                        <!-- Claim Review Form -->
+                        <div class="card info-card" style="margin-bottom: 2rem; display: flex; flex-direction: column;">
+                            <h3 class="panel-card-title"><i class="fas fa-file-signature"></i> Claim Review & Assessment</h3>
+                            <div id="insurance-claim-detail" style="flex: 1; border: 1px solid var(--border-color); border-radius:12px; padding:1.25rem; background:rgba(255,255,255,0.01);">
+                                <p style="text-align:center; color:var(--text-muted); margin-top:6rem;">Select a claim from the list to review the assessment.</p>
+                            </div>
+                        </div>
+                    </section>
+                </div>
                 
             </div>
             
@@ -447,6 +479,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.7.0/ethers.umd.min.js"></script>
     <!-- Leaflet Map JS -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="abi.js"></script>
     <script src="app.js"></script>
 </body>
