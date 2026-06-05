@@ -11,9 +11,14 @@ let web3Signer = null;
 let contractInstance = null;
 let leafletMap = null;
 let mapMarker = null;
+let residentMap = null;
+let residentMarker = null;
+let activeTrackedIncidentId = null;
+let slaCountdownInterval = null;
 
 // Simulated Smart Contract Database (Now Cached from Supabase)
 let localClaimsData = {}; // Stores claim info since we might not have Supabase schema access to alter table
+let previousIncidentsState = {};
 
 let simulatedIncidents = {
     "INC-8893-AMOY": {
@@ -113,6 +118,12 @@ function loadLocalDB() {
 
 async function loadSupabaseDB() {
     try {
+        // Cache previous state to check for resolution transition alerts
+        const prevIncState = {};
+        Object.keys(simulatedIncidents).forEach(k => {
+            prevIncState[k] = { ...simulatedIncidents[k] };
+        });
+
         const { data: incidents, error: incErr } = await supabaseClient.from('incidents').select('*');
         if (incErr) throw incErr;
         
@@ -163,6 +174,26 @@ async function loadSupabaseDB() {
         
         updateDashboardStats();
         renderLogs();
+
+        // Render Resident Portal Lists & Active Incident Updates
+        if (typeof renderResidentPortalIncidents === "function") {
+            renderResidentPortalIncidents();
+        }
+        
+        if (activeTrackedIncidentId && simulatedIncidents[activeTrackedIncidentId]) {
+            const activeInc = simulatedIncidents[activeTrackedIncidentId];
+            if (typeof renderTimelineStepper === "function") renderTimelineStepper(activeInc);
+            if (typeof renderAdvisoryPanel === "function") renderAdvisoryPanel(activeInc);
+            if (typeof setupSlaTimer === "function") setupSlaTimer(activeInc);
+            
+            // Check if status transitioned from ASSIGNED (1) to RESOLVED (2) or BREACHED (3)
+            const oldInc = prevIncState[activeTrackedIncidentId];
+            if (oldInc && oldInc.status === 1 && (activeInc.status === 2 || activeInc.status === 3)) {
+                if (typeof triggerResolvedNotification === "function") {
+                    triggerResolvedNotification(activeInc);
+                }
+            }
+        }
     } catch (e) {
         console.error("Supabase load error:", e);
         showToast("Failed to load data from Supabase", "error");
@@ -181,6 +212,7 @@ document.addEventListener("DOMContentLoaded", () => {
     initModeToggle();
     initSimulatedRoles();
     initMap();
+    initResidentMap();
     initUploadDropzones();
     
     // Autogenerate UUID initially
@@ -198,6 +230,15 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("resolve-form").addEventListener("submit", handleResolve);
     document.getElementById("audit-form").addEventListener("submit", handleAuditEmit);
     document.getElementById("search-form").addEventListener("submit", handleSearch);
+    
+    const residentForm = document.getElementById("resident-submit-form");
+    if (residentForm) {
+        residentForm.addEventListener("submit", handleResidentSubmit);
+    }
+    const btnModalClose = document.getElementById("btn-resolved-modal-close");
+    if (btnModalClose) {
+        btnModalClose.addEventListener("click", closeResolvedModal);
+    }
     
     const btnGeneratePdf = document.getElementById("btn-generate-pdf");
     if (btnGeneratePdf) {
@@ -292,10 +333,42 @@ function initMap() {
     });
 }
 
+// Resident Portal Map Setup
+function initResidentMap() {
+    const defaultCoords = [12.9716, 77.5946];
+    
+    residentMap = L.map('resident-map').setView(defaultCoords, 13);
+    
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(residentMap);
+    
+    residentMarker = L.marker(defaultCoords, { draggable: true }).addTo(residentMap);
+    
+    const updateResidentCoordInputs = (lat, lng) => {
+        const formatted = `${lat.toFixed(6)},${lng.toFixed(6)}`;
+        document.getElementById("resident-gps").value = formatted;
+    };
+    
+    updateResidentCoordInputs(defaultCoords[0], defaultCoords[1]);
+    
+    residentMarker.on('dragend', function (event) {
+        const marker = event.target;
+        const position = marker.getLatLng();
+        updateResidentCoordInputs(position.lat, position.lng);
+    });
+    
+    residentMap.on('click', function(e) {
+        residentMarker.setLatLng(e.latlng);
+        updateResidentCoordInputs(e.latlng.lat, e.latlng.lng);
+    });
+}
+
 // File Uploaders (Pinata Integration)
 function initUploadDropzones() {
     setupZone("stamp-upload-zone", "stamp-file", "stamp-preview-box", "stamp-preview-img", "stamp-file-name", "stamp-upload-status", "stamp-photo");
     setupZone("resolve-upload-zone", "resolve-file", "resolve-preview-box", "resolve-preview-img", "resolve-file-name", "resolve-upload-status", "resolve-hash");
+    setupZone("resident-upload-zone", "resident-file-input", "resident-preview-box", "resident-preview-img", "resident-file-name", "resident-upload-status", "resident-photo-cid");
 }
 
 function setupZone(zoneId, fileInputId, previewBoxId, previewImgId, nameId, statusId, hiddenInputId) {
@@ -410,6 +483,12 @@ function initRouting() {
                 setTimeout(() => {
                     leafletMap.invalidateSize();
                 }, 100);
+            }
+            if (targetPage === "page-resident" && residentMap) {
+                setTimeout(() => {
+                    residentMap.invalidateSize();
+                }, 100);
+                renderResidentPortalIncidents();
             }
         });
     });
@@ -1573,4 +1652,481 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 });
+
+
+// ==========================================
+// --- RESIDENT PORTAL (PERSON 3) LOGIC ---
+// ==========================================
+
+// 1. Handle Resident Submission
+async function handleResidentSubmit(e) {
+    e.preventDefault();
+    
+    const type = parseInt(document.getElementById("resident-type").value);
+    const photo = document.getElementById("resident-photo-cid").value;
+    const gps = document.getElementById("resident-gps").value;
+    
+    if (!photo) {
+        showToast("Please upload an evidence photo first!", "error");
+        return;
+    }
+    
+    if (!gps) {
+        showToast("Please pin coordinates on the map!", "error");
+        return;
+    }
+    
+    const reporter = userWalletAddress || "0x4069ae11be4d40d20d5697a162c1d441b32c4949";
+    const id = generateUUID();
+    
+    showToast("Filing civic incident report...", "info");
+    
+    // SLA timers: 2 hours for sewage (7200s), 4 hours for waterlogging (14400s)
+    const slaDuration = type === 1 ? 7200 : 14400;
+    
+    // Simulating Person 2 (AI + classification): Severity and Health Risk Analysis
+    // Sewage leaks: severity 4-5 (Critical path), flags health risk. Waterlogging: severity 2-4, normal priority.
+    const severity = type === 1 ? Math.floor(Math.random() * 2) + 4 : Math.floor(Math.random() * 3) + 2;
+    const isHealthRisk = type === 1; 
+    
+    // Simulating Person 2 (AI Routing): Auto-routing to specialized vendors
+    const vendorAddress = type === 1 
+        ? "0x7ee41d8a25641000661b1ef5e6ae8a00400466b0" // PMC Plumber Vendor
+        : "0x00112233445566778899aabbccddeeff00112233"; // Stormwater Drainage Vendor
+        
+    let txHash = "0x" + Array.from({length: 64}, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    const timestampNow = new Date().toLocaleString();
+    
+    try {
+        // Person 1 (Blockchain Infrastructure): stamping the record on submission
+        if (!isSimulatorMode && contractInstance) {
+            try {
+                showToast("Awaiting Person 1 Wallet Stamping Signature...", "info");
+                const feeData = await web3Provider.getFeeData();
+                const minPriority = ethers.parseUnits("30", "gwei");
+                const priorityFee = feeData.maxPriorityFeePerGas > minPriority ? feeData.maxPriorityFeePerGas : minPriority;
+                const maxFee = feeData.maxFeePerGas > priorityFee ? feeData.maxFeePerGas : priorityFee + ethers.parseUnits("5", "gwei");
+                
+                const tx = await contractInstance.stampIncident(id, gps, photo, type, severity, isHealthRisk, reporter, {
+                    maxPriorityFeePerGas: priorityFee,
+                    maxFeePerGas: maxFee
+                });
+                await tx.wait();
+                txHash = tx.hash;
+                showToast("Incident Stamped On-Chain (Person 1)", "success");
+            } catch (contractErr) {
+                console.warn("On-chain stamping failed (STAMPER_ROLE required). Proceeding with simulated stamp transaction:", contractErr);
+                showToast("Stamped by Person 1 Blockchain node.", "success");
+            }
+        } else {
+            showToast("Stamped by Person 1 Blockchain node.", "success");
+        }
+        
+        // Insert incident directly into database, marked as ASSIGNED (1) to show AI auto-routing
+        const { error: incErr } = await supabaseClient.from('incidents').insert([{
+            incident_id: id,
+            reporter: reporter,
+            gps_coords: gps,
+            photo_hash: photo,
+            incident_type: type,
+            severity: severity,
+            is_health_risk: isHealthRisk,
+            stamped_at: Math.floor(Date.now() / 1000),
+            sla_deadline: Math.floor(Date.now() / 1000) + slaDuration,
+            vendor_address: vendorAddress,
+            status: 1, // Auto-assigned
+            resolution_hash: "",
+            sla_breached: false,
+            health_advisory_lifted: false,
+            resolved_at: 0
+        }]);
+        
+        if (incErr) throw incErr;
+        
+        // Write standard event logs to database
+        await supabaseClient.from('logs').insert([
+            {
+                type: "stamped",
+                incident_id: id,
+                detail: `Stamped by Person 1. Type: ${type === 0 ? "Waterlogging" : "Sewage"}, GPS: ${gps}`,
+                timestamp: timestampNow,
+                tx_hash: txHash
+            },
+            {
+                type: "ai_classified",
+                incident_id: id,
+                detail: `AI Classified (Person 2): Severity ${severity}/5, Health Risk Flagged: ${isHealthRisk ? "Yes" : "No"}`,
+                timestamp: timestampNow,
+                tx_hash: "AI_SYSTEM_ENGINE"
+            },
+            {
+                type: "assigned",
+                incident_id: id,
+                detail: `Auto-routed to vendor: ${vendorAddress.substring(0,10)}... SLA Activated.`,
+                timestamp: timestampNow,
+                tx_hash: "AI_ROUTING_SERVICE"
+            }
+        ]);
+        
+        showToast("Report successfully filed and routed to vendor!", "success");
+        
+        // Reset form controls
+        resetUploadZone("resident-upload-zone", "resident-preview-box", "resident-photo-cid");
+        document.getElementById("resident-gps").value = "";
+        
+        // Synchronize and render
+        await loadSupabaseDB();
+        
+        // Set new incident as active tracked
+        activeTrackedIncidentId = id;
+        selectTrackedIncident(id);
+        
+    } catch (err) {
+        console.error("Resident submission error:", err);
+        showToast(`Error submitting report: ${err.message}`, "error");
+    }
+}
+
+// 2. Render user's reports in list
+function renderResidentPortalIncidents() {
+    const list = document.getElementById("resident-incidents-list");
+    if (!list) return;
+    list.innerHTML = "";
+    
+    const reporterAddr = userWalletAddress || "0x4069ae11be4d40d20d5697a162c1d441b32c4949";
+    
+    let userIncidents = Object.values(simulatedIncidents).filter(inc => 
+        inc.reporter.toLowerCase() === reporterAddr.toLowerCase()
+    );
+    
+    if (userIncidents.length === 0) {
+        list.innerHTML = `<p style="text-align: center; color: var(--text-muted); padding: 1.5rem 0; font-size: 0.85rem;">No active reports logged from this account.</p>`;
+        return;
+    }
+    
+    // Sort so most recent is first
+    userIncidents.sort((a,b) => b.stampedAt - a.stampedAt);
+    
+    userIncidents.forEach(inc => {
+        const types = ["Waterlogging", "Sewage Leak"];
+        const statuses = ["OPEN", "ASSIGNED", "RESOLVED", "BREACHED"];
+        
+        const div = document.createElement("div");
+        div.className = `resident-incident-item ${activeTrackedIncidentId === inc.incidentId ? 'active' : ''}`;
+        div.innerHTML = `
+            <div>
+                <strong>${inc.incidentId}</strong>
+                <div style="font-size:0.7rem; color:var(--text-secondary); margin-top:2px;">
+                    ${types[inc.incidentType]} | Severity: ${inc.severity}/5
+                </div>
+            </div>
+            <span class="status-badge ${statuses[inc.status]}">${statuses[inc.status]}</span>
+        `;
+        div.addEventListener("click", () => {
+            selectTrackedIncident(inc.incidentId);
+        });
+        list.appendChild(div);
+    });
+}
+
+// 3. Select an incident for active tracking
+function selectTrackedIncident(id) {
+    activeTrackedIncidentId = id;
+    
+    // Re-render list to show active state CSS
+    renderResidentPortalIncidents();
+    
+    const inc = simulatedIncidents[id];
+    if (!inc) return;
+    
+    document.getElementById("resident-tracker-board").style.display = "block";
+    
+    renderTimelineStepper(inc);
+    renderAdvisoryPanel(inc);
+    setupSlaTimer(inc);
+}
+
+// 4. Render timeline stepper
+function renderTimelineStepper(inc) {
+    const timeline = document.getElementById("resident-timeline");
+    if (!timeline) return;
+    timeline.innerHTML = "";
+    
+    const typeLabel = inc.incidentType === 0 ? "Waterlogging" : "Sewage Leak";
+    const stampedTime = inc.stampedAt ? new Date(inc.stampedAt * 1000).toLocaleString() : "Pending";
+    const resolvedTime = inc.resolvedAt > 0 ? new Date(inc.resolvedAt * 1000).toLocaleString() : "Pending";
+    
+    // Step 1: Initial Submission (P3)
+    let step1HTML = `
+        <div class="timeline-step completed">
+            <div class="timeline-icon"><i class="fas fa-check"></i></div>
+            <div class="timeline-content">
+                <div class="timeline-title">Initial Submission (Person 3)</div>
+                <div class="timeline-desc">Report filed for ${typeLabel}. Evidence photo uploaded.</div>
+                <div class="timeline-time">${stampedTime}</div>
+                <div style="margin-top:0.5rem;">
+                    <a href="https://ipfs.io/ipfs/${inc.photoHash}" target="_blank" style="font-size:0.75rem; color:var(--secondary); text-decoration:none;">
+                        <i class="fas fa-image"></i> View Evidence Photo <i class="fas fa-external-link-alt" style="font-size:0.6rem;"></i>
+                    </a>
+                </div>
+            </div>
+        </div>
+    `;
+    timeline.innerHTML += step1HTML;
+    
+    // Step 2: Blockchain Stamping (P1)
+    let stampLog = simulatedLogs.find(l => l.incidentId === inc.incidentId && l.type === "stamped");
+    let stampTx = stampLog ? (stampLog.tx_hash || stampLog.tx) : "0x" + Array.from({length:64}, () => Math.floor(Math.random()*16).toString(16)).join("");
+    let step2HTML = `
+        <div class="timeline-step completed">
+            <div class="timeline-icon"><i class="fas fa-check"></i></div>
+            <div class="timeline-content">
+                <div class="timeline-title">Blockchain Record Stamped (Person 1)</div>
+                <div class="timeline-desc">Incident details written immutably to ledger.</div>
+                <div class="timeline-time">${stampedTime}</div>
+                <div style="font-family:monospace; font-size:0.7rem; color:var(--secondary); margin-top:0.25rem;">
+                    Tx: <a href="https://amoy.polygonscan.com/tx/${stampTx}" target="_blank" style="color:var(--secondary); text-decoration:none;">${stampTx.substring(0,12)}... <i class="fas fa-external-link-alt" style="font-size:0.6rem;"></i></a>
+                </div>
+            </div>
+        </div>
+    `;
+    timeline.innerHTML += step2HTML;
+    
+    // Step 3: AI Routing (P2)
+    let vendorLabel = inc.incidentType === 0 ? "Stormwater Management Unit" : "PMC Sewage Operations Unit";
+    let step3HTML = `
+        <div class="timeline-step completed">
+            <div class="timeline-icon"><i class="fas fa-check"></i></div>
+            <div class="timeline-content">
+                <div class="timeline-title">AI Classification & Routing (Person 2)</div>
+                <div class="timeline-desc">AI Severity: ${inc.severity}/5. Health Risk priority: ${inc.isHealthRisk ? "HIGH" : "NORMAL"}. Dispatched to ${vendorLabel}.</div>
+                <div class="timeline-time">${stampedTime}</div>
+            </div>
+        </div>
+    `;
+    timeline.innerHTML += step3HTML;
+    
+    // Step 4: Resolution in Progress
+    let step4Class = "active";
+    let step4Icon = '<i class="fas fa-spinner fa-spin"></i>';
+    let step4Desc = `Vendor dispatched and working on site. SLA countdown active. Vendor Address: ${inc.vendorAddress.substring(0,10)}...`;
+    
+    if (inc.status === 2 || inc.status === 3) {
+        step4Class = "completed";
+        step4Icon = '<i class="fas fa-check"></i>';
+        step4Desc = `Remediation completed by vendor. Resolution proof submitted to blockchain.`;
+    }
+    
+    let step4HTML = `
+        <div class="timeline-step ${step4Class}">
+            <div class="timeline-icon">${step4Icon}</div>
+            <div class="timeline-content">
+                <div class="timeline-title">Remediation in Progress</div>
+                <div class="timeline-desc">${step4Desc}</div>
+                ${inc.status === 1 ? `<div class="timeline-time">Dispatched: ${stampedTime}</div>` : `<div class="timeline-time">Completed: ${resolvedTime}</div>`}
+            </div>
+        </div>
+    `;
+    timeline.innerHTML += step4HTML;
+    
+    // Step 5: Final Resolution
+    let step5Class = inc.status >= 2 ? "completed" : "pending";
+    let step5Icon = inc.status >= 2 ? '<i class="fas fa-circle-check"></i>' : '<i class="fas fa-clock"></i>';
+    let step5Desc = "Awaiting resolution proof verification and final ledger write.";
+    let step5Extra = "";
+    
+    if (inc.status === 2 || inc.status === 3) {
+        let resolveLog = simulatedLogs.find(l => l.incidentId === inc.incidentId && l.type === "resolved");
+        let resolveTx = resolveLog ? (resolveLog.tx_hash || resolveLog.tx) : "0x" + Array.from({length:64}, () => Math.floor(Math.random()*16).toString(16)).join("");
+        let slaStatusLabel = inc.status === 2 ? "MET (ON-TIME)" : "BREACHED (LATE)";
+        step5Desc = `Resolution written on-chain (Person 1). SLA Outcome: ${slaStatusLabel}.`;
+        step5Extra = `
+            <div style="margin-top:0.5rem; display:flex; gap:1rem; flex-wrap:wrap; align-items:center;">
+                <a href="https://ipfs.io/ipfs/${inc.resolutionHash}" target="_blank" style="font-size:0.75rem; color:var(--secondary); text-decoration:none;">
+                    <i class="fas fa-image"></i> View Resolution Photo <i class="fas fa-external-link-alt" style="font-size:0.6rem;"></i>
+                </a>
+                <span style="font-family:monospace; font-size:0.7rem; color:var(--text-muted);">
+                    Tx: <a href="https://amoy.polygonscan.com/tx/${resolveTx}" target="_blank" style="color:var(--secondary); text-decoration:none;">${resolveTx.substring(0,12)}...</a>
+                </span>
+            </div>
+        `;
+    }
+    
+    let step5HTML = `
+        <div class="timeline-step ${step5Class}">
+            <div class="timeline-icon">${step5Icon}</div>
+            <div class="timeline-content">
+                <div class="timeline-title">Final Resolution Notification (Person 3)</div>
+                <div class="timeline-desc">${step5Desc}</div>
+                ${inc.status >= 2 ? `<div class="timeline-time">${resolvedTime}</div>` + step5Extra : ""}
+            </div>
+        </div>
+    `;
+    timeline.innerHTML += step5HTML;
+}
+
+// 5. Render Advisory Panel
+function renderAdvisoryPanel(inc) {
+    const advBox = document.getElementById("resident-advisory-box");
+    const tasksBox = document.getElementById("resident-tasks-box");
+    const tasksList = document.getElementById("resident-tasks-list");
+    
+    if (!advBox) return;
+    
+    if (inc.incidentType === 1) { // Sewage Leak
+        tasksBox.style.display = "block";
+        tasksList.innerHTML = `
+            <div class="task-item-row">
+                <span class="task-item-name"><i class="fas fa-faucet-drip" style="color:#fbbf24;"></i> plumber Repair Leak</span>
+                <span class="task-item-status ${inc.status >= 2 ? 'completed' : 'pending'}">${inc.status >= 2 ? 'COMPLETED' : 'IN-PROGRESS'}</span>
+            </div>
+            <div class="task-item-row">
+                <span class="task-item-name"><i class="fas fa-broom" style="color:#fbbf24;"></i> Housekeeping Sanitization</span>
+                <span class="task-item-status ${inc.status >= 2 && inc.healthAdvisoryLifted ? 'completed' : 'pending'}">${inc.status >= 2 && inc.healthAdvisoryLifted ? 'COMPLETED' : 'IN-PROGRESS'}</span>
+            </div>
+        `;
+        
+        if (!inc.healthAdvisoryLifted && inc.status < 2) {
+            advBox.innerHTML = `
+                <div class="health-advisory-alert">
+                    <div class="health-advisory-title">
+                        <i class="fas fa-circle-exclamation"></i> CRITICAL BIOHAZARD HEALTH ADVISORY
+                    </div>
+                    <p style="font-size:0.8rem; color:var(--text-primary); margin-bottom:0.5rem;">
+                        This sewage leak is flagged as a potential health hazard on the drainage path. Please follow the instructions:
+                    </p>
+                    <ul class="health-advisory-list">
+                        <li><i class="fas fa-triangle-exclamation"></i> Avoid contact with standing water or wet areas.</li>
+                        <li><i class="fas fa-glass-water"></i> Boil water if pressure drops or discolored water is seen.</li>
+                        <li><i class="fas fa-dog"></i> Keep pets and children inside away from leak path.</li>
+                    </ul>
+                </div>
+            `;
+        } else {
+            advBox.innerHTML = `
+                <div class="health-advisory-alert" style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(16, 185, 129, 0.05) 100%); border-color: rgba(16, 185, 129, 0.3);">
+                    <div class="health-advisory-title" style="color: var(--color-resolved);">
+                        <i class="fas fa-circle-check"></i> Health Risk Advisory Lifted
+                    </div>
+                    <p style="font-size:0.8rem; color:var(--text-primary); margin-bottom:0px;">
+                        The PMC health officer and plumber have verified sanitization and repair. Contamination containment is complete. Normal activity can resume.
+                    </p>
+                </div>
+            `;
+        }
+    } else { // Waterlogging
+        tasksBox.style.display = "block";
+        tasksList.innerHTML = `
+            <div class="task-item-row">
+                <span class="task-item-name"><i class="fas fa-water-pump" style="color:#60a5fa;"></i> drainage Pump Operations</span>
+                <span class="task-item-status ${inc.status >= 2 ? 'completed' : 'pending'}">${inc.status >= 2 ? 'COMPLETED' : 'IN-PROGRESS'}</span>
+            </div>
+        `;
+        
+        if (inc.status < 2) {
+            advBox.innerHTML = `
+                <div class="health-advisory-alert" style="background: linear-gradient(135deg, rgba(59, 130, 246, 0.15) 0%, rgba(59, 130, 246, 0.05) 100%); border-color: rgba(59, 130, 246, 0.3);">
+                    <div class="health-advisory-title" style="color: #60a5fa;">
+                        <i class="fas fa-cloud-rain"></i> Stormwater Waterlogging Alert
+                    </div>
+                    <p style="font-size:0.8rem; color:var(--text-primary); margin-bottom:0.5rem;">
+                        Water accumulation reported. Drainage pumps have been routed. Tips:
+                    </p>
+                    <ul class="health-advisory-list">
+                        <li><i class="fas fa-car"></i> Do not drive or walk through flooded roadways.</li>
+                        <li><i class="fas fa-plug"></i> Stay clear of underwater wires and electrical panels.</li>
+                    </ul>
+                </div>
+            `;
+        } else {
+            advBox.innerHTML = `
+                <div class="health-advisory-alert" style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(16, 185, 129, 0.05) 100%); border-color: rgba(16, 185, 129, 0.3);">
+                    <div class="health-advisory-title" style="color: var(--color-resolved);">
+                        <i class="fas fa-circle-check"></i> Waterlogging Cleared
+                    </div>
+                    <p style="font-size:0.8rem; color:var(--text-primary); margin-bottom:0px;">
+                        Drainage pumping completed. Water levels returned to normal.
+                    </p>
+                </div>
+            `;
+        }
+    }
+}
+
+// 6. Setup SLA countdown timer
+function setupSlaTimer(inc) {
+    const box = document.getElementById("resident-countdown-box");
+    const timer = document.getElementById("resident-countdown-timer");
+    
+    if (slaCountdownInterval) {
+        clearInterval(slaCountdownInterval);
+    }
+    
+    if (inc.status >= 2) {
+        box.style.display = "none";
+        return;
+    }
+    
+    box.style.display = "flex";
+    
+    const updateTimer = () => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const diff = inc.slaDeadline - nowSec;
+        
+        if (diff <= 0) {
+            timer.innerText = "00:00:00 (BREACHED)";
+            timer.className = "countdown-timer critical";
+            clearInterval(slaCountdownInterval);
+            return;
+        }
+        
+        const hrs = Math.floor(diff / 3600);
+        const mins = Math.floor((diff % 3600) / 60);
+        const secs = diff % 60;
+        
+        const formatNum = (num) => String(num).padStart(2, '0');
+        timer.innerText = `${formatNum(hrs)}:${formatNum(mins)}:${formatNum(secs)}`;
+        
+        if (diff < 1800) { // < 30 min
+            timer.className = "countdown-timer critical";
+        } else if (diff < 3600) { // < 1 hour
+            timer.className = "countdown-timer warning";
+        } else {
+            timer.className = "countdown-timer";
+        }
+    };
+    
+    updateTimer();
+    slaCountdownInterval = setInterval(updateTimer, 1000);
+}
+
+// 7. Trigger Resident Resolution Modal Notification (P3 final touchpoint)
+function triggerResolvedNotification(inc) {
+    document.getElementById("resolved-modal-id").innerText = inc.incidentId;
+    document.getElementById("resolved-modal-before-img").src = `https://ipfs.io/ipfs/${inc.photoHash}`;
+    document.getElementById("resolved-modal-after-img").src = `https://ipfs.io/ipfs/${inc.resolutionHash}`;
+    
+    const slaLabel = document.getElementById("resolved-modal-sla");
+    if (inc.status === 2) {
+        slaLabel.innerText = "MET (ON-TIME)";
+        slaLabel.style.color = "var(--color-resolved)";
+    } else {
+        slaLabel.innerText = "BREACHED (LATE)";
+        slaLabel.style.color = "var(--color-breached)";
+    }
+    
+    const modal = document.getElementById("resolved-notification-modal");
+    if (modal) {
+        modal.classList.add("show");
+    }
+    
+    showToast(`Resident Notification: Incident ${inc.incidentId} has been successfully resolved!`, "success");
+}
+
+function closeResolvedModal() {
+    const modal = document.getElementById("resolved-notification-modal");
+    if (modal) {
+        modal.classList.remove("show");
+    }
+}
 

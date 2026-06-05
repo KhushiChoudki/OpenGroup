@@ -26,17 +26,20 @@
                 <a href="#" class="nav-item active" data-page="page-overview">
                     <i class="fas fa-chart-pie"></i> Overview
                 </a>
+                <a href="#" class="nav-item" data-page="page-resident" style="border-left: 3px solid var(--color-resident);">
+                    <i class="fas fa-house-user" style="color: var(--color-resident);"></i> Resident Portal <span class="sidebar-badge">P3</span>
+                </a>
                 <a href="#" class="nav-item" data-page="page-stamp">
-                    <i class="fas fa-stamp"></i> Stamper Portal
+                    <i class="fas fa-stamp"></i> Stamper Portal <span class="sidebar-badge teal">P1</span>
                 </a>
                 <a href="#" class="nav-item" data-page="page-resolve">
-                    <i class="fas fa-check-circle"></i> Resolver Portal
+                    <i class="fas fa-check-circle"></i> Resolver Portal <span class="sidebar-badge">Vendor</span>
                 </a>
                 <a href="#" class="nav-item" data-page="page-audit">
-                    <i class="fas fa-file-invoice"></i> Auditor Portal
+                    <i class="fas fa-file-invoice"></i> Auditor Portal <span class="sidebar-badge purple">P4</span>
                 </a>
                 <a href="#" class="nav-item" data-page="page-insurance">
-                    <i class="fas fa-file-shield"></i> Insurance Portal
+                    <i class="fas fa-file-shield"></i> Insurance Portal <span class="sidebar-badge purple">P4</span>
                 </a>
                 <a href="#" class="nav-item" data-page="page-search">
                     <i class="fas fa-search"></i> Registry Explorer
@@ -196,6 +199,115 @@
                     </section>
                 </div>
                 
+                <!-- 1b. RESIDENT PORTAL (P3) -->
+                <div class="dashboard-page" id="page-resident">
+                    <div class="page-split-layout">
+                        <!-- Submission Form Panel -->
+                        <div class="form-container-card">
+                            <h3 class="panel-card-title" style="color: var(--color-resident);"><i class="fas fa-user-pen"></i> Submit Civic Report</h3>
+                            <form id="resident-submit-form">
+                                <div class="form-group">
+                                    <label for="resident-type">Incident Type</label>
+                                    <div class="input-wrapper">
+                                        <i class="fas fa-triangle-exclamation"></i>
+                                        <select id="resident-type">
+                                            <option value="0">Waterlogging (4-Hour SLA)</option>
+                                            <option value="1">Sewage Leak (2-Hour SLA)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                
+                                <div class="form-group">
+                                    <label>Evidence Photo (Direct to Pinata IPFS)</label>
+                                    <div class="upload-dropzone" id="resident-upload-zone">
+                                        <input type="file" id="resident-file-input" accept="image/*" style="display: none;">
+                                        <div class="upload-inner">
+                                            <i class="fas fa-camera"></i>
+                                            <p class="upload-text">Upload incident photo or <span>browse files</span></p>
+                                            <span class="upload-subtext">Supports PNG, JPG up to 10MB</span>
+                                        </div>
+                                        <div class="upload-preview-box" id="resident-preview-box" style="display: none;">
+                                            <img src="" id="resident-preview-img" alt="Preview">
+                                            <div class="upload-preview-details">
+                                                <span class="file-name" id="resident-file-name">filename.jpg</span>
+                                                <span class="file-status" id="resident-upload-status">Ready to upload</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <input type="hidden" id="resident-photo-cid" required>
+                                </div>
+                                
+                                <button type="submit" class="btn-submit" style="background: linear-gradient(135deg, var(--color-resident) 0%, #e2584c 100%); margin-top: 1.5rem;">
+                                    <i class="fas fa-paper-plane"></i> File Incident Report
+                                </button>
+                            </form>
+                        </div>
+                        
+                        <!-- Location and Live Status Panel -->
+                        <div style="display: flex; flex-direction: column; gap: 1.5rem;">
+                            <!-- Interactive Location Selector -->
+                            <div class="map-container-card" style="padding: 1.5rem;">
+                                <h3 class="panel-card-title"><i class="fas fa-map-location-dot"></i> Pin GPS Coordinates</h3>
+                                <p style="color: var(--text-secondary); font-size: 0.8rem; margin-bottom: 0.75rem;">
+                                    Click on the map to set coordinates for the report.
+                                </p>
+                                <div id="resident-map" class="map-widget" style="height: 180px;"></div>
+                                <div class="form-group" style="margin-top: 1rem; margin-bottom: 0;">
+                                    <div class="input-wrapper">
+                                        <i class="fas fa-compass"></i>
+                                        <input type="text" id="resident-gps" readonly placeholder="Click map to retrieve GPS..." required>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Active Incidents Track Selection -->
+                            <div class="card info-card" style="padding: 1.5rem;">
+                                <h3 class="panel-card-title"><i class="fas fa-list-check"></i> Select Active Incident</h3>
+                                <div class="resident-incidents-list" id="resident-incidents-list">
+                                    <!-- Populated dynamically -->
+                                    <p style="text-align: center; color: var(--text-muted); padding: 1rem 0; font-size: 0.85rem;">No active reports logged.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Tracker Details Board (Visible when an incident is selected) -->
+                    <div class="card info-card" id="resident-tracker-board" style="margin-top: 1.5rem; display: none;">
+                        <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 2rem;">
+                            <!-- Left: Stepper Timeline -->
+                            <div>
+                                <h3 class="panel-card-title" style="color: var(--color-resident);"><i class="fas fa-route"></i> Live Resolution Timeline</h3>
+                                <div class="timeline-stepper" id="resident-timeline">
+                                    <!-- Dynamic Timeline Steps -->
+                                </div>
+                            </div>
+                            
+                            <!-- Right: Advisory & Timer -->
+                            <div style="display: flex; flex-direction: column; justify-content: flex-start;">
+                                <h3 class="panel-card-title"><i class="fas fa-circle-info"></i> Advisory & SLA Monitoring</h3>
+                                
+                                <div class="countdown-timer-box" id="resident-countdown-box" style="display: none;">
+                                    <span class="countdown-timer-label">SLA Time Remaining</span>
+                                    <span class="countdown-timer" id="resident-countdown-timer">00:00:00</span>
+                                </div>
+                                
+                                <div id="resident-advisory-box">
+                                    <!-- Dynamic Health / Status Advisory -->
+                                </div>
+
+                                <div class="parallel-tasks-box" id="resident-tasks-box" style="display: none;">
+                                    <div class="parallel-tasks-title">
+                                        <i class="fas fa-tasks"></i> Parallel Remediation Tasks
+                                    </div>
+                                    <div id="resident-tasks-list">
+                                        <!-- Plumber + Housekeeping tasks -->
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- 2. STAMPER PAGE -->
                 <div class="dashboard-page" id="page-stamp">
                     <div class="page-split-layout">
@@ -469,6 +581,43 @@
             
         </div>
         
+    </div>
+
+    <!-- Final Resolution Notification Overlay (Person 3) -->
+    <div class="resolved-modal-overlay" id="resolved-notification-modal">
+        <div class="resolved-modal">
+            <div class="resolved-modal-icon">
+                <i class="fas fa-circle-check"></i>
+            </div>
+            <h4 class="resolved-modal-title" id="resolved-modal-title">Incident Successfully Resolved!</h4>
+            <p class="resolved-modal-text" id="resolved-modal-text">
+                Your incident has been remediated. The proof has been recorded on the blockchain (Person 1 verification).
+            </p>
+            
+            <div class="comparison-images">
+                <div class="comparison-img-card">
+                    <img src="" id="resolved-modal-before-img" alt="Before">
+                    <div class="comparison-img-label">Before (Reported)</div>
+                </div>
+                <div class="comparison-img-card">
+                    <img src="" id="resolved-modal-after-img" alt="After">
+                    <div class="comparison-img-label">After (Remediated)</div>
+                </div>
+            </div>
+            
+            <div style="font-size: 0.8rem; margin-bottom: 1.5rem; text-align: left; background: rgba(0,0,0,0.25); padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid var(--border-color);">
+                <div style="display:flex; justify-content:space-between; margin-bottom:0.25rem;">
+                    <span style="color:var(--text-muted);">Incident ID:</span>
+                    <strong id="resolved-modal-id" style="font-family:monospace; color:var(--text-primary);">INC-XXXX</strong>
+                </div>
+                <div style="display:flex; justify-content:space-between;">
+                    <span style="color:var(--text-muted);">SLA Status:</span>
+                    <strong id="resolved-modal-sla" style="color:var(--color-resolved);">MET</strong>
+                </div>
+            </div>
+            
+            <button class="btn-modal-close" id="btn-resolved-modal-close">Acknowledge & Close</button>
+        </div>
     </div>
 
     <!-- Toast Notification Container -->
