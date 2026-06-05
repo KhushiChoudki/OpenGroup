@@ -22,6 +22,13 @@
     --font-body: 'Plus Jakarta Sans', sans-serif;
     
     --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+
+    /* Person 2 AI Engine Portal Colors */
+    --color-ai: #3b82f6;
+    --color-ai-glow: rgba(59, 130, 246, 0.25);
+    --color-confidence-high: #10b981;
+    --color-confidence-med: #f59e0b;
+    --color-confidence-low: #ef4444;
 }
 
 * {
@@ -798,6 +805,86 @@ table.log-table tr:hover td {
 .status-badge.ASSIGNED { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
 .status-badge.RESOLVED { background: rgba(16, 185, 129, 0.15); color: #34d399; }
 .status-badge.BREACHED { background: rgba(239, 68, 68, 0.15); color: #f87171; }
+
+/* AI Portal Specific Styles */
+.sidebar-badge.blue {
+    background: rgba(59, 130, 246, 0.15);
+    color: #60a5fa;
+    border-color: rgba(59, 130, 246, 0.3);
+}
+
+.ai-engine-status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.ai-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--color-resolved);
+    box-shadow: 0 0 8px var(--color-resolved);
+    animation: pulse-green 2s infinite;
+}
+
+@keyframes pulse-green {
+    0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+    70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+    100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+.confidence-badge {
+    padding: 0.15rem 0.4rem;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+
+.confidence-high { background: rgba(16, 185, 129, 0.15); color: #34d399; }
+.confidence-med { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
+.confidence-low { background: rgba(239, 68, 68, 0.15); color: #f87171; }
+
+.ai-reasoning-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.5rem 0 0 0;
+}
+
+.ai-reasoning-item {
+    display: flex;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    margin-bottom: 0.25rem;
+}
+
+.ai-reasoning-item i {
+    color: var(--color-ai);
+    margin-top: 2px;
+}
+
+.rules-reference-content {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5rem;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.rule-group-title {
+    color: var(--text-primary);
+    font-weight: 700;
+    margin-bottom: 0.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.log-tag.ai_classified { background: rgba(59, 130, 246, 0.15); color: var(--color-ai); }
+
 
 /* Large forms */
 .form-container-card-large {

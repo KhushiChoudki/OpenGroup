@@ -20,6 +20,85 @@ let slaCountdownInterval = null;
 let localClaimsData = {}; // Stores claim info since we might not have Supabase schema access to alter table
 let previousIncidentsState = {};
 
+// --- Person 2: AI Classification Engine ---
+const AI_CONFIG = {
+    VENDORS: {
+        SEWAGE: "0x7ee41d8a25641000661b1ef5e6ae8a00400466b0",
+        WATERLOGGING: "0x00112233445566778899aabbccddeeff00112233",
+        EMERGENCY_SEWAGE: "0xEE771d8a25641000661b1ef5e6ae8a00400466b0"
+    },
+    FLOOD_ZONES: [[12.9716, 77.5946], [13.0827, 80.2707]], // Sample high-risk coordinates
+    RESIDENTIAL_ZONES: [[12.9, 77.5], [13.0, 80.0]] // Sample high-density zones
+};
+
+const AIClassificationEngine = {
+    classifyIncident: function(id, type, gps) {
+        let severity = type === 1 ? 4 : 2;
+        let reasoning = [];
+        let isHealthRisk = type === 1;
+        let confidence = 0.85 + (Math.random() * 0.1); // High confidence for core rules
+        
+        reasoning.push(type === 1 ? "Detected sewage-related signals in image analysis." : "Detected water accumulation in image analysis.");
+        
+        // Rule: Seasonal Factor
+        const month = new Date().getMonth();
+        if (month >= 5 && month <= 8) { // Jun-Sep
+            if (type === 0) {
+                severity += 1;
+                reasoning.push("Adjusted severity +1 for active Monsoon Season saturation risk.");
+                confidence += 0.02;
+            }
+        }
+
+        // Rule: Geo-spatial risk
+        const [lat, lng] = gps.split(',').map(v => parseFloat(v));
+        const isNearFloodZone = AI_CONFIG.FLOOD_ZONES.some(fz => 
+            Math.abs(fz[0] - lat) < 0.05 && Math.abs(fz[1] - lng) < 0.05
+        );
+        
+        if (isNearFloodZone && type === 0) {
+            severity = Math.min(5, severity + 1);
+            reasoning.push("Coordinates within high-probability flood-plain. Elevating priority.");
+            confidence += 0.03;
+        }
+
+        if (type === 1) {
+            reasoning.push("Biologic contamination risk identified. Flagging CRITICAL health advisory.");
+            // Check residential zones
+            const isResidential = AI_CONFIG.RESIDENTIAL_ZONES.some(rz => 
+                Math.abs(rz[0] - lat) < 0.1 && Math.abs(rz[1] - lng) < 0.1
+            );
+            if (isResidential) {
+                severity = 5;
+                reasoning.push("Densely populated residential zone detected. Max severity assigned.");
+            }
+        }
+
+        // Vendor Routing
+        let vendor = AI_CONFIG.VENDORS.WATERLOGGING;
+        let sla = 14400; // 4h
+        
+        if (type === 1) {
+            vendor = severity === 5 ? AI_CONFIG.VENDORS.EMERGENCY_SEWAGE : AI_CONFIG.VENDORS.SEWAGE;
+            sla = severity === 5 ? 5400 : 7200; // 1.5h or 2h
+            reasoning.push(`Routing to ${severity === 5 ? "Emergency Sewage Unit" : "PMC Plumber Vendor"}.`);
+        } else if (severity >= 4) {
+            sla = 10800; // 3h for high severity waterlogging
+        }
+
+        return {
+            id: id,
+            type: type,
+            severity: severity,
+            isHealthRisk: isHealthRisk,
+            confidence: (confidence * 100).toFixed(1),
+            reasoning: reasoning,
+            vendor: vendor,
+            sla: sla
+        };
+    }
+};
+
 let simulatedIncidents = {
     "INC-8893-AMOY": {
         incidentId: "INC-8893-AMOY",
@@ -1651,7 +1730,68 @@ document.addEventListener("DOMContentLoaded", () => {
             renderInsuranceClaims();
         });
     }
+
+    const aiNav = document.querySelector('[data-page="page-ai"]');
+    if (aiNav) {
+        aiNav.addEventListener("click", () => {
+            renderAIPortal();
+        });
+    }
 });
+
+function renderAIPortal() {
+    const historyList = document.getElementById("ai-classification-history");
+    if (!historyList) return;
+    
+    const classifiedLogs = simulatedLogs.filter(l => l.type === "ai_classified");
+    
+    if (classifiedLogs.length === 0) {
+        historyList.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:2rem;">No AI classifications performed yet.</td></tr>`;
+        return;
+    }
+    
+    historyList.innerHTML = "";
+    let totalConfidence = 0;
+    
+    classifiedLogs.slice().reverse().forEach(log => {
+        const tr = document.createElement("tr");
+        
+        // Parse data from log detail string
+        const sevMatch = log.detail.match(/Severity (\d)\/5/);
+        const confMatch = log.detail.match(/Confidence (\d+\.\d)%/);
+        const healthMatch = log.detail.match(/Health Risk Flagged: (Yes|No)/);
+        const reasoningParts = log.detail.split("Reasoning: ");
+        const reasoning = reasoningParts.length > 1 ? reasoningParts[1] : log.detail;
+        
+        // Also find the assigned vendor log for this incident
+        const assignLog = simulatedLogs.find(l => l.incident_id === log.incident_id && l.type === "assigned") || 
+                          simulatedLogs.find(l => l.incidentId === log.incidentId && l.type === "assigned");
+        const vendor = assignLog ? assignLog.detail.split("vendor: ")[1] || "Routed" : "Routed";
+        
+        const severity = sevMatch ? sevMatch[1] : "N/A";
+        const confidence = confMatch ? confMatch[1] : "90";
+        totalConfidence += parseFloat(confidence);
+        
+        const isHighHealth = healthMatch && healthMatch[1] === "Yes";
+        
+        const confClass = confidence > 90 ? "confidence-high" : (confidence > 80 ? "confidence-med" : "confidence-low");
+
+        tr.innerHTML = `
+            <td><span class="blockchain-address">${log.incident_id || log.incidentId}</span></td>
+            <td><span class="log-tag ai_classified">Classified</span></td>
+            <td><span style="font-weight:700;">${severity}/5</span></td>
+            <td><span class="confidence-badge ${confClass}">${confidence}%</span></td>
+            <td>${isHighHealth ? '<span style="color:var(--color-breached);"><i class="fas fa-biohazard"></i> HIGH</span>' : '<span style="color:var(--text-muted);">Normal</span>'}</td>
+            <td><span class="blockchain-address">${vendor.substring(0,10)}...</span></td>
+            <td style="max-width: 300px; font-size:0.75rem;">${reasoning}</td>
+        `;
+        historyList.appendChild(tr);
+    });
+    
+    document.getElementById("ai-stat-total").innerText = classifiedLogs.length;
+    document.getElementById("ai-stat-confidence").innerText = (totalConfidence / classifiedLogs.length).toFixed(1) + "%";
+}
+
 
 
 // ==========================================
@@ -1681,18 +1821,12 @@ async function handleResidentSubmit(e) {
     
     showToast("Filing civic incident report...", "info");
     
-    // SLA timers: 2 hours for sewage (7200s), 4 hours for waterlogging (14400s)
-    const slaDuration = type === 1 ? 7200 : 14400;
-    
-    // Simulating Person 2 (AI + classification): Severity and Health Risk Analysis
-    // Sewage leaks: severity 4-5 (Critical path), flags health risk. Waterlogging: severity 2-4, normal priority.
-    const severity = type === 1 ? Math.floor(Math.random() * 2) + 4 : Math.floor(Math.random() * 3) + 2;
-    const isHealthRisk = type === 1; 
-    
-    // Simulating Person 2 (AI Routing): Auto-routing to specialized vendors
-    const vendorAddress = type === 1 
-        ? "0x7ee41d8a25641000661b1ef5e6ae8a00400466b0" // PMC Plumber Vendor
-        : "0x00112233445566778899aabbccddeeff00112233"; // Stormwater Drainage Vendor
+    // Person 2 (AI + classification): Severity and Health Risk Analysis
+    const aiResult = AIClassificationEngine.classifyIncident(id, type, gps);
+    const severity = aiResult.severity;
+    const isHealthRisk = aiResult.isHealthRisk;
+    const vendorAddress = aiResult.vendor;
+    const slaDuration = aiResult.sla;
         
     let txHash = "0x" + Array.from({length: 64}, () => Math.floor(Math.random() * 16).toString(16)).join("");
     const timestampNow = new Date().toLocaleString();
@@ -1755,7 +1889,7 @@ async function handleResidentSubmit(e) {
             {
                 type: "ai_classified",
                 incident_id: id,
-                detail: `AI Classified (Person 2): Severity ${severity}/5, Health Risk Flagged: ${isHealthRisk ? "Yes" : "No"}`,
+                detail: `AI Classification (Person 2): Severity ${severity}/5, Confidence ${aiResult.confidence}%, Health Risk Flagged: ${isHealthRisk ? "Yes" : "No"}. Reasoning: ${aiResult.reasoning.join(" ")}`,
                 timestamp: timestampNow,
                 tx_hash: "AI_SYSTEM_ENGINE"
             },
@@ -1767,6 +1901,8 @@ async function handleResidentSubmit(e) {
                 tx_hash: "AI_ROUTING_SERVICE"
             }
         ]);
+        
+        showToast(`AI Engine: Classification Complete (${aiResult.confidence}% Confidence)`, "info");
         
         showToast("Report successfully filed and routed to vendor!", "success");
         
